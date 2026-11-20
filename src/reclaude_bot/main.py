@@ -178,7 +178,7 @@ async def run() -> None:
         on_authorized=device_sampling.after_authorized,
         before_authorize=device_account_reconcile.prepare,
     )
-    device_task_members = DeviceTaskMemberService(session_factory, settings.reclaude_org_id)
+    device_task_members = DeviceTaskMemberService(session_factory, settings.reclaude_org_id, revocation=device_revocation)
     admin = AdminService(session_factory, quota, task=task)
     jobs = BackgroundJobs(
         quota,

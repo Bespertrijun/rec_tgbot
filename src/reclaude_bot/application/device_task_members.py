@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
+import structlog
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -9,8 +11,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from reclaude_bot.application.audit import audit, utcnow
 from reclaude_bot.application.device_context import SingleOrgTaskService
 from reclaude_bot.application.task import ALL, ALLOWLIST, EXCLUDE
-from reclaude_bot.domain.errors import EligibilityError
-from reclaude_bot.infrastructure.db.models import DeviceTaskMember, DeviceTaskScope, User
+from reclaude_bot.domain.errors import AuthenticationCircuitOpen, DomainError, EligibilityError
+from reclaude_bot.infrastructure.db.models import DeviceAssociation, DeviceTaskMember, DeviceTaskScope, User
+
+if TYPE_CHECKING:
+    from reclaude_bot.application.device_revocation import DeviceRevocationService
+
+log = structlog.get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -23,11 +30,40 @@ class DeviceTaskMemberSnapshot:
     covered_user_ids: tuple[int, ...]
 
 
+@dataclass(frozen=True)
+class DeviceTaskMemberRevocation:
+    """Outcome for one open device association of a user removed from the task.
+
+    ``status`` is a revoke action status (SUCCEEDED/PENDING/UNKNOWN/FAILED), or
+    REJECTED (business rule refused, see ``detail``), SKIPPED (not attempted after
+    the authentication circuit opened) or ERROR (unexpected failure, see logs).
+    """
+
+    user_id: int
+    association_id: int
+    device_id: int | None
+    status: str
+    detail: str | None = None
+
+
+@dataclass(frozen=True)
+class DeviceTaskMemberRemoval:
+    user_ids: tuple[int, ...]
+    revocations: tuple[DeviceTaskMemberRevocation, ...]
+
+
 class DeviceTaskMemberService:
-    def __init__(self, session_factory: async_sessionmaker[AsyncSession], org_id: int) -> None:
+    def __init__(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        org_id: int,
+        *,
+        revocation: DeviceRevocationService | None = None,
+    ) -> None:
         self.session_factory = session_factory
         self.task_service = SingleOrgTaskService(session_factory, org_id)
         self.org_id = self.task_service.org_id
+        self.revocation = revocation
 
     async def snapshot(self, name: str | None = None) -> DeviceTaskMemberSnapshot:
         context = await self.task_service.resolve_task(name)
@@ -128,6 +164,75 @@ class DeviceTaskMemberService:
         return values
 
     async def delete_members(self, name: str | None, user_ids: list[int], operator_id: int) -> tuple[int, ...]:
+        """Change scope only; existing device associations are left untouched."""
+        _, values = await self._delete_members(name, user_ids, operator_id)
+        return values
+
+    async def remove_members(self, name: str | None, user_ids: list[int], operator_id: int) -> DeviceTaskMemberRemoval:
+        """Take users out of the task scope, then revoke their open devices in that task.
+
+        The scope change commits first: in-flight authorizations recheck scope before
+        approval, so a removed user cannot obtain a new device afterwards. Each open
+        association is then revoked as an admin deauth. A revoke failure never rolls
+        back the scope change; it is reported per association for follow-up.
+        """
+        if self.revocation is None:
+            raise EligibilityError("未配置设备撤销服务，无法在移除成员时撤销设备")
+        task_id, values = await self._delete_members(name, user_ids, operator_id)
+        async with self.session_factory() as session:
+            rows = (
+                await session.execute(
+                    select(DeviceAssociation.id, DeviceAssociation.user_id, DeviceAssociation.device_id)
+                    .where(
+                        DeviceAssociation.task_id == task_id,
+                        DeviceAssociation.org_id == self.org_id,
+                        DeviceAssociation.user_id.in_(values),
+                        DeviceAssociation.ended_at.is_(None),
+                    )
+                    .order_by(DeviceAssociation.user_id, DeviceAssociation.id)
+                )
+            ).all()
+
+        revocations: list[DeviceTaskMemberRevocation] = []
+        circuit_open = False
+        for association_id, user_id, device_id in rows:
+            if circuit_open:
+                revocations.append(DeviceTaskMemberRevocation(user_id, association_id, device_id, "SKIPPED"))
+                continue
+            try:
+                result = await self.revocation.deauth(user_id, association_id=association_id, operator_id=operator_id)
+            except AuthenticationCircuitOpen:
+                # The current attempt is already marked UNKNOWN for background
+                # reconciliation; do not start further revokes with a broken session.
+                circuit_open = True
+                revocations.append(DeviceTaskMemberRevocation(user_id, association_id, device_id, "UNKNOWN"))
+                continue
+            except DomainError as exc:
+                revocations.append(DeviceTaskMemberRevocation(user_id, association_id, device_id, "REJECTED", str(exc)))
+                continue
+            except Exception as exc:
+                log.warning(
+                    "device_task_member_revoke_failed",
+                    task_id=task_id,
+                    association_id=association_id,
+                    error_type=type(exc).__name__,
+                )
+                revocations.append(DeviceTaskMemberRevocation(user_id, association_id, device_id, "ERROR"))
+                continue
+            if result is None:
+                revocations.append(DeviceTaskMemberRevocation(user_id, association_id, device_id, "REJECTED", "设备关联已结束"))
+            else:
+                revocations.append(
+                    DeviceTaskMemberRevocation(
+                        user_id,
+                        result.association_id,
+                        result.device_id if result.device_id is not None else device_id,
+                        result.status,
+                    )
+                )
+        return DeviceTaskMemberRemoval(user_ids=values, revocations=tuple(revocations))
+
+    async def _delete_members(self, name: str | None, user_ids: list[int], operator_id: int) -> tuple[int, tuple[int, ...]]:
         values = self._normalize_user_ids(user_ids)
         context = await self.task_service.resolve_task(name)
         try:
@@ -186,7 +291,7 @@ class DeviceTaskMemberService:
                     )
         except IntegrityError:
             raise EligibilityError("本地任务成员范围已变化或用户不存在，请重新查询后重试") from None
-        return values
+        return context.task_id, values
 
     async def reset_all(self, name: str | None, operator_id: int) -> None:
         context = await self.task_service.resolve_task(name)

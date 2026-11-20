@@ -25,7 +25,7 @@ from reclaude_bot.application.device_quota import DeviceQuotaService
 from reclaude_bot.application.device_reset import DeviceTaskResetService
 from reclaude_bot.application.device_revocation import DeviceRevocationService
 from reclaude_bot.application.device_sampling import DeviceSamplingService
-from reclaude_bot.application.device_task_members import DeviceTaskMemberService
+from reclaude_bot.application.device_task_members import DeviceTaskMemberRevocation, DeviceTaskMemberService
 from reclaude_bot.application.onboarding import OnboardingService
 from reclaude_bot.application.recovery import RecoveryService
 from reclaude_bot.application.task import ALLOWLIST, EXCLUDE, QuotaTaskService
@@ -875,13 +875,14 @@ def build_admin_router(settings: Settings) -> Router:
                 usage="用法：/deletetaskmember <任务名> <本地用户ID> ...（仅一个任务时可省略任务名）",
             )
             ids = _parse_local_ids(raw_ids)
-            result = await device_task_members.delete_members(name, ids, message.from_user.id)  # type: ignore[union-attr]
+            removal = await device_task_members.remove_members(name, ids, message.from_user.id)  # type: ignore[union-attr]
             snapshot = await device_task_members.snapshot(name)
-            rendered = ", ".join(str(value) for value in result)
+            rendered = ", ".join(str(value) for value in removal.user_ids)
             if snapshot.scope_mode == EXCLUDE:
-                await message.answer(f"已将本地用户从任务 {html.escape(name)} 排除：{rendered}（范围为 EXCLUDE，其余及新加入用户仍被覆盖）")
+                summary = f"已将本地用户从任务 {html.escape(name)} 排除：{rendered}（范围为 EXCLUDE，其余及新加入用户仍被覆盖）"
             else:
-                await message.answer(f"已移除任务 {html.escape(name)} 本地用户：{rendered}；ALLOWLIST 为空时不会执行任何配额动作。")
+                summary = f"已移除任务 {html.escape(name)} 本地用户：{rendered}；ALLOWLIST 为空时不会执行任何配额动作。"
+            await _answer_lines(message, [summary, *_member_revocation_lines(removal.revocations)])
         except (DomainError, ValueError) as exc:
             await message.answer(f"成员范围更新失败：{html.escape(str(exc))}")
 
@@ -1067,6 +1068,27 @@ def _parse_local_ids(values: list[str]) -> list[int]:
     if not values or any(not value.isdigit() or int(value) <= 0 for value in values):
         raise EligibilityError("本地用户 ID 必须是正整数")
     return [int(value) for value in values]
+
+
+def _member_revocation_lines(revocations: Iterable[DeviceTaskMemberRevocation]) -> list[str]:
+    items = list(revocations)
+    if not items:
+        return ["设备：被移除用户在该任务中没有未结束的设备关联，无需撤销。"]
+    lines = ["设备撤销："]
+    for item in items:
+        device = f"设备 {item.device_id}" if item.device_id is not None else f"关联 {item.association_id}"
+        prefix = f"- 本地用户 {item.user_id} | {device}："
+        if item.status == "SUCCEEDED":
+            lines.append(f"{prefix}撤销已确认")
+        elif item.status in {"PENDING", "UNKNOWN"}:
+            lines.append(f"{prefix}撤销结果待核对，后台会继续核对")
+        elif item.status == "SKIPPED":
+            lines.append(f"{prefix}认证会话不可用，未尝试撤销；修复后请执行 /deauthuser 邮箱")
+        elif item.status == "REJECTED":
+            lines.append(f"{prefix}未撤销（{html.escape(item.detail or '状态不允许')}），请稍后执行 /deauthuser 邮箱")
+        else:
+            lines.append(f"{prefix}撤销未完成，请检查服务日志后执行 /deauthuser 邮箱")
+    return lines
 
 
 async def _answer_lines(message: Message, lines: list[str]) -> None:

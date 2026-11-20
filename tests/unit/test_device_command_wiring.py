@@ -147,3 +147,50 @@ async def test_manual_sync_shows_escaped_eligibility_reason():
     assert message.answer.await_args.args[0] == "同步失败：周期 &lt;无效&gt;"
     assert "周期 <无效>" not in message.answer.await_args.args[0]
     assert "周期 <无效>" not in repr(logs)
+
+
+async def test_deletetaskmember_removes_scope_and_reports_each_device_revocation():
+    from reclaude_bot.application.device_task_members import DeviceTaskMemberRemoval, DeviceTaskMemberRevocation
+
+    callback = command_callbacks(build_admin_router(settings()))["deletetaskmember"]
+    message = SimpleNamespace(from_user=SimpleNamespace(id=1), answer=AsyncMock())
+    kwargs, deps = parameters(callback, message, "task-1 1 2 3 4")
+    deps["task"].resolve_members_args.return_value = ("task-1", ["1", "2", "3", "4"])
+    deps["device_task_members"].remove_members.return_value = DeviceTaskMemberRemoval(
+        user_ids=(1, 2, 3, 4),
+        revocations=(
+            DeviceTaskMemberRevocation(1, 11, 44500, "SUCCEEDED"),
+            DeviceTaskMemberRevocation(2, 12, 44501, "UNKNOWN"),
+            DeviceTaskMemberRevocation(3, 13, None, "REJECTED", "只有已确认且有设备 ID 的关联才能撤销"),
+            DeviceTaskMemberRevocation(4, 14, 44502, "SKIPPED"),
+        ),
+    )
+    deps["device_task_members"].snapshot.return_value = SimpleNamespace(scope_mode="EXCLUDE")
+
+    await callback(**kwargs)
+
+    deps["device_task_members"].remove_members.assert_awaited_once_with("task-1", [1, 2, 3, 4], 1)
+    deps["device_task_members"].delete_members.assert_not_called()
+    text = message.answer.await_args.args[0]
+    assert text.startswith("已将本地用户从任务 task-1 排除：1, 2, 3, 4")
+    assert "本地用户 1 | 设备 44500：撤销已确认" in text
+    assert "本地用户 2 | 设备 44501：撤销结果待核对" in text
+    assert "本地用户 3 | 关联 13：未撤销（只有已确认且有设备 ID 的关联才能撤销）" in text
+    assert "本地用户 4 | 设备 44502：认证会话不可用，未尝试撤销" in text
+
+
+async def test_deletetaskmember_reports_when_no_device_needed_revoking():
+    from reclaude_bot.application.device_task_members import DeviceTaskMemberRemoval
+
+    callback = command_callbacks(build_admin_router(settings()))["deletetaskmember"]
+    message = SimpleNamespace(from_user=SimpleNamespace(id=1), answer=AsyncMock())
+    kwargs, deps = parameters(callback, message, "2")
+    deps["task"].resolve_members_args.return_value = ("task-1", ["2"])
+    deps["device_task_members"].remove_members.return_value = DeviceTaskMemberRemoval(user_ids=(2,), revocations=())
+    deps["device_task_members"].snapshot.return_value = SimpleNamespace(scope_mode="ALLOWLIST")
+
+    await callback(**kwargs)
+
+    text = message.answer.await_args.args[0]
+    assert text.startswith("已移除任务 task-1 本地用户：2")
+    assert "无需撤销" in text

@@ -52,6 +52,16 @@ deleting from `ALL` changes it to `EXCLUDE`, and `/addtaskmember <name> all` res
 `ALL`. `/task` reports task state and the latest device-cycle evidence. `/taskusers` shows
 local users, their device association, and device-ledger usage.
 
+`/deletetaskmember` also revokes each removed user's open device association in that
+task, as an admin deauth that does not depend on the task state or write latch. The
+scope change commits first, so a removed user cannot complete a new authorization; it is
+not rolled back when a revoke fails. The reply lists each device: confirmed, pending
+background reconciliation, or not revoked. An association whose authorization is still
+pending or UNKNOWN cannot be revoked yet. After an authentication failure, the remaining
+devices are skipped. Run `/deauthuser <email>` for any device that was not revoked. The
+user's binding and ledger history are kept; `/addtaskmember` restores scope but does not
+re-authorize the device.
+
 `/starttask` opens automatic quota actions for the configured device task. `/stoptask`
 stops those actions while device sampling continues. `/stopstats` pauses the shared cycle
 and usage sampling loop; `/startstats` resumes it. With statistics stopped, old snapshots

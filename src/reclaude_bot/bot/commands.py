@@ -43,7 +43,7 @@ _ADMIN_COMMANDS: tuple[tuple[str, str], ...] = (
     ("startstats", "启动数据统计"),
     ("stopstats", "停止数据统计"),
     ("addtaskmember", "加入任务本地用户 ID"),
-    ("deletetaskmember", "移除任务本地用户 ID"),
+    ("deletetaskmember", "移除任务本地用户并撤销其设备"),
     ("settaskquota", "设置任务每用户额度"),
     ("taskusers", "查看任务成员使用状况"),
     ("update", "更新并重启 Bot"),

@@ -276,6 +276,12 @@ class DeviceTaskScope(Base):
     __table_args__ = (
         CheckConstraint("org_id > 0", name="ck_device_task_scopes_org_id_positive"),
         CheckConstraint("scope_mode IN ('ALL', 'ALLOWLIST', 'EXCLUDE')", name="ck_device_task_scopes_scope_mode"),
+        CheckConstraint("total_seats >= 1 AND total_seats <= 100", name="ck_device_task_scopes_total_seats_range"),
+        CheckConstraint(
+            "pending_total_seats IS NULL OR (pending_total_seats >= 1 AND pending_total_seats <= 100)",
+            name="ck_device_task_scopes_pending_total_seats_range",
+        ),
+        CheckConstraint("seat_change_mode IN ('IMMEDIATE', 'NEXT_ROUND')", name="ck_device_task_scopes_seat_change_mode"),
         UniqueConstraint("org_id", name="uq_device_task_scopes_org_id"),
         UniqueConstraint("task_id", "org_id", name="uq_device_task_scopes_task_org"),
     )
@@ -283,6 +289,13 @@ class DeviceTaskScope(Base):
     task_id: Mapped[int] = mapped_column(ForeignKey("quota_tasks.id"), primary_key=True)
     org_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     scope_mode: Mapped[str] = mapped_column(String(16), default="ALL", server_default=text("'ALL'"), nullable=False)
+    # Carpool size: the round allocation divides the account estimate by this many seats.
+    total_seats: Mapped[int] = mapped_column(Integer, default=4, server_default=text("4"), nullable=False)
+    # A total scheduled for the next round boundary (NEXT_ROUND mode); NULL when none.
+    pending_total_seats: Mapped[int | None] = mapped_column(Integer)
+    seat_change_mode: Mapped[str] = mapped_column(
+        String(16), default="IMMEDIATE", server_default=text("'IMMEDIATE'"), nullable=False
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
@@ -294,6 +307,19 @@ class DeviceTaskMember(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
     added_by: Mapped[int | None] = mapped_column(BigInteger)
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class DeviceTaskSeat(Base):
+    """Seats one local user occupies in a device task; users without a row hold one seat."""
+
+    __tablename__ = "device_task_seats"
+    __table_args__ = (CheckConstraint("seats >= 1 AND seats <= 100", name="ck_device_task_seats_seats_range"),)
+
+    task_id: Mapped[int] = mapped_column(ForeignKey("device_task_scopes.task_id"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    seats: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_by: Mapped[int | None] = mapped_column(BigInteger)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class Device(Base):

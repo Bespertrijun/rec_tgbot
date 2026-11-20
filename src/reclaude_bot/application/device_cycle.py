@@ -160,7 +160,7 @@ class DeviceCycleService:
                         last_day_allow=self._last_day_allow(evidence, received_at),
                         last_day_checked_at=request_started_at,
                     )
-                    apply_round_quota(task, latest, cycle, received_at)
+                    apply_round_quota(task, scope, latest, cycle, received_at)
                     session.add(cycle)
                     await session.flush()
                     await self._write_audit(session, context, cycle, "DEVICE_CYCLE_SYNCED")

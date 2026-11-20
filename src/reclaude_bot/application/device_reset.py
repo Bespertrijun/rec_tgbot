@@ -277,9 +277,10 @@ class DeviceTaskResetService:
                     last_day_checked_at=ensure_utc(evidence.request_started_at),
                 )
                 task = await session.get(QuotaTask, plan.task_id)
-                if task is None:
+                scope = await session.get(DeviceTaskScope, plan.task_id)
+                if task is None or scope is None:
                     raise EligibilityError("额度任务不存在")
-                apply_round_quota(task, latest, cycle, now)
+                apply_round_quota(task, scope, latest, cycle, now)
                 session.add(cycle)
                 await session.flush()
 

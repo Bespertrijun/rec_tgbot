@@ -40,8 +40,13 @@ def test_notification_upgrade_preserves_history_and_empty_downgrade(migration_ur
     before_tables, before_rows, before_version = asyncio.run(inspect_database(migration_url, seed=True, populate="action"))
     command.upgrade(config, "head")
     tables, rows, _ = asyncio.run(inspect_database(migration_url))
-    assert tables == before_tables | {"device_account_notifications"}
-    assert {name: rows[name] for name in before_rows} == before_rows
+    assert tables == before_tables | {"device_account_notifications", "device_task_seats"}
+    # 0020 appends seat defaults to existing scopes; all earlier values are preserved.
+    expected_rows = dict(before_rows)
+    expected_rows["device_task_scopes"] = [tuple(row) + (4, None, "IMMEDIATE") for row in before_rows["device_task_scopes"]]
+    assert {name: [tuple(row) for row in rows[name]] for name in before_rows} == {
+        name: [tuple(row) for row in values] for name, values in expected_rows.items()
+    }
     assert rows["device_account_notifications"] == []
     assert asyncio.run(schema_diff(migration_url)) == []
     command.downgrade(config, "0015_device_usage_import")

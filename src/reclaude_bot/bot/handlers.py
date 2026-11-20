@@ -25,6 +25,7 @@ from reclaude_bot.application.device_quota import DeviceQuotaService
 from reclaude_bot.application.device_reset import DeviceTaskResetService
 from reclaude_bot.application.device_revocation import DeviceRevocationService
 from reclaude_bot.application.device_sampling import DeviceSamplingService
+from reclaude_bot.application.device_seats import IMMEDIATE, NEXT_ROUND, DeviceSeatService, DeviceSeatSummary
 from reclaude_bot.application.device_task_members import DeviceTaskMemberRevocation, DeviceTaskMemberService
 from reclaude_bot.application.onboarding import OnboardingService
 from reclaude_bot.application.recovery import RecoveryService
@@ -143,6 +144,8 @@ def build_router(settings: Settings) -> Router:
                 else "无"
             )
             limit = f"${value.effective_limit_usd:.2f}" if value.effective_limit_usd is not None else "未知"
+            if value.seats is not None and value.seats > 1:
+                limit += f"（占 {value.seats} 坑）"
             remaining = f"${value.remaining_usd:.2f}" if value.remaining_usd is not None else "未知"
             account_usage: DeviceAccountUsage | None = None
             account_usage_unavailable_reason: str | None = None
@@ -514,20 +517,21 @@ def build_admin_router(settings: Settings) -> Router:
             return
         values = (command.args or "").split()
         if not values or len(values) > 2:
-            await message.answer("用法：/newtask 名称 [每用户额度]")
+            await message.answer("用法：/newtask 名称 [每坑额度]")
             return
         try:
             limit = Decimal(values[1]) if len(values) == 2 else None
         except InvalidOperation:
-            await message.answer("用法：/newtask 名称 [每用户额度]")
+            await message.answer("用法：/newtask 名称 [每坑额度]")
             return
         try:
             snapshot = await task.create_task(values[0], limit, message.from_user.id)  # type: ignore[union-attr]
         except DomainError as exc:
             await message.answer(html.escape(str(exc)))
             return
+        seats = f" | 总车位 {snapshot.total_seats}" if snapshot.total_seats is not None else ""
         await message.answer(
-            f"限额任务 {html.escape(snapshot.name)} 已创建：STOPPED | 范围 ALL | 每用户额度 ${snapshot.limit_usd:.2f}。\n"
+            f"限额任务 {html.escape(snapshot.name)} 已创建：STOPPED | 范围 ALL | 每坑额度 ${snapshot.limit_usd:.2f}{seats}。\n"
             f"使用 /addtaskmember {html.escape(snapshot.name)} &lt;本地用户ID&gt; 限定成员，/starttask {html.escape(snapshot.name)} 启动。"
         )
 
@@ -550,6 +554,7 @@ def build_admin_router(settings: Settings) -> Router:
         jobs: BackgroundJobs,
         device_cycle: DeviceCycleService,
         recovery: RecoveryService,
+        device_seats: DeviceSeatService | None = None,
     ) -> None:
         # /account is open to every user in private chat; /task stays admin-only.
         invoked = (getattr(command, "command", "") or "").strip().casefold()
@@ -570,9 +575,10 @@ def build_admin_router(settings: Settings) -> Router:
                             scope = f"范围 EXCLUDE | 排除 {len(item.member_ids)} 个"
                         else:
                             scope = "范围 ALL"
+                        seats = f" | 总车位 {item.total_seats}" if item.total_seats is not None else ""
                         lines.append(
                             f"- {html.escape(item.name)} | {'RUNNING' if item.enabled else 'STOPPED'} | "
-                            f"{scope} | 额度 ${item.limit_usd:.2f}"
+                            f"{scope} | 每坑额度 ${item.limit_usd:.2f}{seats}"
                         )
             else:
                 name = await task.resolve(name_arg)
@@ -580,7 +586,9 @@ def build_admin_router(settings: Settings) -> Router:
                 runtime = jobs.status()
                 state = await recovery.gate.get_state()
                 lines = [f"任务 {html.escape(snapshot.name)}：{'RUNNING' if snapshot.enabled else 'STOPPED'}"]
-                lines.append(f"任务额度：${snapshot.limit_usd:.2f}")
+                lines.append(f"每坑额度：${snapshot.limit_usd:.2f}")
+                seat_summary = await device_seats.summary(name) if device_seats is not None else None
+                lines.extend(_seat_lines(seat_summary))
                 lines.append(f"调度循环：{'运行中' if runtime['loop_running'] else '未运行'}")
                 lines.append(f"最近启动：{_format_datetime(runtime['started_at'])}")
                 lines.append(f"最近 tick 开始：{_format_datetime(runtime['last_tick_started'])}")
@@ -668,12 +676,14 @@ def build_admin_router(settings: Settings) -> Router:
         device_task_members: DeviceTaskMemberService,
         device_quota: DeviceQuotaService,
         device_account_usage: DeviceAccountUsageService | None = None,
+        device_seats: DeviceSeatService | None = None,
     ) -> None:
         if not is_admin(message) or message.chat.type != "private":
             return
         try:
             name = await task.resolve((command.args or "").strip() or None)
             snapshot = await task.snapshot(name)
+            seat_summary = await device_seats.summary(name) if device_seats is not None else None
         except DomainError as exc:
             await message.answer(html.escape(str(exc)))
             return
@@ -719,10 +729,10 @@ def build_admin_router(settings: Settings) -> Router:
             return
         header = (
             f"任务：{html.escape(snapshot.name)} | {'RUNNING' if snapshot.enabled else 'STOPPED'} | 范围：{snapshot.scope_mode} | "
-            f"本地用户：{len(users)} 个 | 任务额度 ${snapshot.limit_usd:.2f}"
+            f"本地用户：{len(users)} 个 | 每坑额度 ${snapshot.limit_usd:.2f}"
         )
         if not users:
-            lines = [header, *_device_account_usage_lines(account_usage)]
+            lines = [header, *_seat_lines(seat_summary), *_device_account_usage_lines(account_usage)]
             if snapshot.scope_mode == ALLOWLIST:
                 lines.append(f"任务 {html.escape(snapshot.name)} 白名单为空，请使用 /addtaskmember 添加成员。")
             elif snapshot.scope_mode == EXCLUDE:
@@ -731,14 +741,16 @@ def build_admin_router(settings: Settings) -> Router:
                 lines.append("任务范围内暂无本地用户。")
             await _answer_lines(message, lines)
             return
-        lines = [header, *_device_account_usage_lines(account_usage)]
+        lines = [header, *_seat_lines(seat_summary), *_device_account_usage_lines(account_usage)]
         for user in users:
             status = await device_quota.status(user.id, task_id=snapshot.id)
             used = f"${status.used_usd:.2f}" if status.used_usd is not None else "待同步"
+            limit = f"${status.effective_limit_usd:.2f}" if status.effective_limit_usd is not None else "未知"
             remaining = f"${status.remaining_usd:.2f}" if status.remaining_usd is not None else "未知"
             lines.append(
                 f"- 本地 ID {user.id} | {html.escape(user.email)} | {user.binding_status}/{user.status} | "
-                f"设备 {status.device_id if status.device_id is not None else '无'} | 已用 {used} | 剩余 {remaining} | {status.quality}"
+                f"设备 {status.device_id if status.device_id is not None else '无'} | 占坑 {status.seats or 1} | "
+                f"额度 {limit} | 已用 {used} | 剩余 {remaining} | {status.quality}"
             )
         await _answer_lines(message, lines)
 
@@ -825,9 +837,121 @@ def build_admin_router(settings: Settings) -> Router:
             return
         try:
             name, value = await task.set_limit(name_arg, amount, message.from_user.id)  # type: ignore[union-attr]
-            await message.answer(f"任务 {html.escape(name)} 每用户额度已设置为 ${value:.2f}", skip_auto_delete=True)
+            await message.answer(f"任务 {html.escape(name)} 每坑额度已设置为 ${value:.2f}", skip_auto_delete=True)
         except DomainError as exc:
             await message.answer(html.escape(str(exc)))
+
+    @router.message(Command("settaskseats"))
+    async def set_task_seats(message: Message, command: CommandObject, device_seats: DeviceSeatService) -> None:
+        if not is_admin(message):
+            return
+        values = (command.args or "").split()
+        usage = "用法：/settaskseats &lt;任务名&gt; 总车位（仅一个任务时可省略任务名）"
+        if len(values) == 2:
+            name_arg: str | None = values[0]
+            count_arg = values[1]
+        elif len(values) == 1:
+            name_arg, count_arg = None, values[0]
+        else:
+            await message.answer(usage)
+            return
+        if not count_arg.isdigit():
+            await message.answer(usage)
+            return
+        try:
+            result = await device_seats.set_total(name_arg, int(count_arg), message.from_user.id)  # type: ignore[union-attr]
+        except DomainError as exc:
+            await message.answer(html.escape(str(exc)))
+            return
+        name = html.escape(result.name)
+        if result.mode == IMMEDIATE:
+            if result.old_total_seats == result.total_seats:
+                text = f"任务 {name} 总车位仍为 {result.total_seats}，每坑额度 ${result.limit_usd:.2f} 不变。"
+            else:
+                text = (
+                    f"任务 {name} 总车位已从 {result.old_total_seats} 改为 {result.total_seats}，立即生效："
+                    f"本轮总额度不变，每坑额度 ${result.old_limit_usd:.2f} → ${result.limit_usd:.2f}。"
+                )
+        elif result.pending_total_seats is None:
+            text = f"任务 {name} 总车位保持 {result.total_seats}，没有待生效的变更。"
+        else:
+            text = (
+                f"任务 {name} 总车位将在下一轮改为 {result.pending_total_seats}"
+                f"（本轮仍为 {result.total_seats}，每坑额度 ${result.limit_usd:.2f} 不变）。"
+            )
+        await message.answer(f"{text}\n有效成员当前共占 {result.allocated_seats} 坑。", skip_auto_delete=True)
+
+    @router.message(Command("seatmode"))
+    async def seat_mode(message: Message, command: CommandObject, device_seats: DeviceSeatService) -> None:
+        if not is_admin(message):
+            return
+        values = (command.args or "").split()
+        usage = "用法：/seatmode [任务名] now|next（now：改总车位立即生效；next：下一轮生效）"
+        name_arg: str | None = None
+        mode_arg: str | None = None
+        if len(values) == 2:
+            name_arg, mode_arg = values
+        elif len(values) == 1:
+            if values[0].casefold() in _SEAT_MODE_ARGS:
+                mode_arg = values[0]
+            else:
+                name_arg = values[0]
+        elif values:
+            await message.answer(usage)
+            return
+        mode = _SEAT_MODE_ARGS.get(mode_arg.casefold()) if mode_arg is not None else None
+        if mode_arg is not None and mode is None:
+            await message.answer(usage)
+            return
+        try:
+            if mode is None:
+                summary = await device_seats.summary(name_arg)
+                await message.answer(
+                    f"任务 {html.escape(summary.name)} 总车位变更方式：{_SEAT_MODE_LABELS[summary.seat_change_mode]}。\n{usage}"
+                )
+                return
+            summary = await device_seats.set_mode(name_arg, mode, message.from_user.id)  # type: ignore[union-attr]
+        except DomainError as exc:
+            await message.answer(html.escape(str(exc)))
+            return
+        text = f"任务 {html.escape(summary.name)} 总车位变更方式已设为：{_SEAT_MODE_LABELS[summary.seat_change_mode]}。"
+        if summary.pending_total_seats is not None:
+            text += f"\n已排期的总车位 {summary.pending_total_seats} 仍会在下一轮生效。"
+        await message.answer(text, skip_auto_delete=True)
+
+    @router.message(Command("setuserseats"))
+    async def set_user_seats(message: Message, command: CommandObject, device_seats: DeviceSeatService) -> None:
+        if not is_admin(message):
+            return
+        values = (command.args or "").split()
+        usage = "用法：/setuserseats &lt;任务名&gt; 本地用户ID 占坑数（仅一个任务时可省略任务名；本地 ID 见 /member）"
+        if len(values) == 3:
+            name_arg: str | None = values[0]
+            id_arg, seats_arg = values[1], values[2]
+        elif len(values) == 2:
+            name_arg = None
+            id_arg, seats_arg = values
+        else:
+            await message.answer(usage)
+            return
+        if not id_arg.isdigit() or not seats_arg.isdigit():
+            await message.answer(usage)
+            return
+        try:
+            result = await device_seats.set_user_seats(name_arg, int(id_arg), int(seats_arg), message.from_user.id)  # type: ignore[union-attr]
+        except DomainError as exc:
+            await message.answer(html.escape(str(exc)))
+            return
+        lines = [
+            f"任务 {html.escape(result.name)} 本地用户 {result.user_id} 占坑：{result.old_seats} → {result.seats}，"
+            f"个人额度立即按每坑额度 × {result.seats} 计算。",
+            f"有效成员已占 {result.allocated_seats}/{result.capacity} 坑。",
+        ]
+        if not result.counted:
+            lines.append("注意：该用户当前未绑定、已禁用或不在任务范围内，占坑暂不计入。")
+        if result.seats > result.old_seats:
+            lines.append("如果该用户本轮已因超额被锁定，提高占坑不会解锁，下一轮起按新额度计算。")
+        await message.answer("\n".join(lines), skip_auto_delete=True)
 
     @router.message(Command("addtaskmember"))
     async def add_task_member(
@@ -974,11 +1098,29 @@ def _rotation_queue_lines(queue: RotationQueue | None) -> list[str]:
 def _round_quota_lines(limit: Decimal | None, estimate: Decimal | None, reason: str | None) -> list[str]:
     if limit is None:
         return []
-    lines = [f"本轮起始每人额度：${limit:.2f}"]
+    lines = [f"本轮起始每坑额度：${limit:.2f}"]
     if reason == "PREVIOUS_ROUND_ESTIMATE" and estimate is not None:
-        lines.append(f"额度来源：上一轮预估 ${estimate:.2f}，扣除 $100 后除以 4（最低 $0，向下保留两位小数）")
+        lines.append(f"额度来源：上一轮预估 ${estimate:.2f}，扣除 $100 后按总车位均分（最低 $0，向下保留两位小数）")
     elif reason == "NO_VALID_ESTIMATE":
         lines.append("额度来源：上一轮无有效预估，沿用现有额度")
+    return lines
+
+
+_SEAT_MODE_ARGS = {"now": IMMEDIATE, "immediate": IMMEDIATE, "next": NEXT_ROUND, "next_round": NEXT_ROUND}
+_SEAT_MODE_LABELS = {IMMEDIATE: "立即生效（now）", NEXT_ROUND: "下一轮生效（next）"}
+
+
+def _seat_lines(summary: DeviceSeatSummary | None) -> list[str]:
+    if summary is None:
+        return []
+    parts = [f"总车位 {summary.total_seats}", f"有效成员已占 {summary.allocated_seats} 坑"]
+    if summary.pending_total_seats is not None:
+        parts.append(f"下一轮改为 {summary.pending_total_seats}")
+    parts.append(f"车位变更{_SEAT_MODE_LABELS.get(summary.seat_change_mode, summary.seat_change_mode)}")
+    lines = ["车位：" + " | ".join(parts)]
+    multi = [f"本地用户 {user_id} 占 {seats} 坑" for user_id, seats in summary.user_seats]
+    if multi:
+        lines.append("多坑成员：" + "，".join(multi))
     return lines
 
 

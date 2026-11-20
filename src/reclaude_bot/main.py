@@ -23,6 +23,7 @@ from reclaude_bot.application.device_quota import DeviceQuotaService
 from reclaude_bot.application.device_reset import DeviceTaskResetService
 from reclaude_bot.application.device_revocation import DeviceRevocationService
 from reclaude_bot.application.device_sampling import DeviceSamplingService
+from reclaude_bot.application.device_seats import DeviceSeatService
 from reclaude_bot.application.device_task_members import DeviceTaskMemberService
 from reclaude_bot.application.device_usage import DeviceUsageCollector
 from reclaude_bot.application.groups import GroupService
@@ -179,6 +180,7 @@ async def run() -> None:
         before_authorize=device_account_reconcile.prepare,
     )
     device_task_members = DeviceTaskMemberService(session_factory, settings.reclaude_org_id, revocation=device_revocation)
+    device_seats = DeviceSeatService(session_factory, settings.reclaude_org_id)
     admin = AdminService(session_factory, quota, task=task)
     jobs = BackgroundJobs(
         quota,
@@ -211,6 +213,7 @@ async def run() -> None:
     dp["device_admin"] = device_admin
     dp["device_revocation"] = device_revocation
     dp["device_task_members"] = device_task_members
+    dp["device_seats"] = device_seats
     dp["device_reset"] = device_reset
     dp["groups"] = groups
     dp["onboarding"] = onboarding

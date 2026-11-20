@@ -62,6 +62,32 @@ devices are skipped. Run `/deauthuser <email>` for any device that was not revok
 user's binding and ledger history are kept; `/addtaskmember` restores scope but does not
 re-authorize the device.
 
+### Carpool seats
+
+The task limit is a per-seat amount. Each round it is `(previous estimate - $100) /
+total seats`, rounded down to cents (default 4 seats). A user's effective limit is the
+per-seat amount times the seats they occupy (default 1), plus current-cycle adjustments
+and transfers. Enforcement, `/auth`, `/send`, `/status` and `/taskusers` all use it.
+
+- `/settaskseats [task] <n>` sets the total (1-100). It is rejected when the seats held by
+  bound, active, in-scope users already exceed `n`.
+- `/seatmode [task] now|next` selects how a total change applies; without a mode it shows
+  the current one. `now` (default) keeps the current round's pool and re-splits it per
+  seat immediately. `next` schedules the total for the next round opening (natural sync
+  or `/reset`). A round opened without a valid estimate also keeps the carried-over pool
+  and re-splits it when the total changed.
+- `/setuserseats [task] <local-id> <n>` sets one user's seats; their limit changes
+  immediately. It is rejected when it would push held seats beyond the total, or beyond a
+  smaller scheduled total. `/addtaskmember` (including `all`) follows the same rule. Setting
+  1 restores the default.
+- An existing quota lock is sticky: raising seats mid-round does not unlock the user.
+- In `ALL` scope a new `/bind` adds a one-seat user without a check; `/task` and
+  `/taskusers` show the held seats so an overflow can be corrected.
+
+Migration `0020_task_seats` adds the seat columns and table; existing tasks start with 4
+seats and immediate mode, so allocations are unchanged. Its downgrade refuses while any
+non-default seat configuration exists.
+
 `/starttask` opens automatic quota actions for the configured device task. `/stoptask`
 stops those actions while device sampling continues. `/stopstats` pauses the shared cycle
 and usage sampling loop; `/startstats` resumes it. With statistics stopped, old snapshots

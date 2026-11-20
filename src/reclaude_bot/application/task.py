@@ -18,6 +18,7 @@ from reclaude_bot.infrastructure.db.models import (
     DeviceResampleJob,
     DeviceTaskMember,
     DeviceTaskScope,
+    DeviceTaskSeat,
     DeviceUsageSnapshot,
     QuotaTask,
     QuotaTaskMember,
@@ -46,6 +47,10 @@ class TaskSnapshot:
     missing_member_ids: tuple[str, ...]
     updated_at: datetime | None
     updated_by: int | None
+    # Device tasks only: carpool seats (``limit_usd`` is then the per-seat amount).
+    total_seats: int | None = None
+    pending_total_seats: int | None = None
+    seat_change_mode: str | None = None
 
 
 class QuotaTaskService:
@@ -180,6 +185,7 @@ class QuotaTaskService:
                         if has_history:
                             raise EligibilityError("任务已有设备关联或计量历史，不能删除")
                         await session.execute(delete(DeviceTaskMember).where(DeviceTaskMember.task_id == task.id))
+                        await session.execute(delete(DeviceTaskSeat).where(DeviceTaskSeat.task_id == task.id))
                         await session.delete(scope)
                 await session.execute(delete(QuotaTaskMember).where(QuotaTaskMember.task_id == task.id))
                 await audit(
@@ -231,6 +237,9 @@ class QuotaTaskService:
                         missing_member_ids=(),
                         updated_at=task.updated_at,
                         updated_by=task.updated_by,
+                        total_seats=scopes[task.id].total_seats,
+                        pending_total_seats=scopes[task.id].pending_total_seats,
+                        seat_change_mode=scopes[task.id].seat_change_mode,
                     )
                     for task in tasks
                     if task.id in scopes
@@ -274,6 +283,9 @@ class QuotaTaskService:
                     missing_member_ids=(),
                     updated_at=task.updated_at,
                     updated_by=task.updated_by,
+                    total_seats=scope.total_seats,
+                    pending_total_seats=scope.pending_total_seats,
+                    seat_change_mode=scope.seat_change_mode,
                 )
             rows = tuple(
                 (

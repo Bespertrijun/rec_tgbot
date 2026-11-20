@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from reclaude_bot.application.device_account_usage import DeviceAccountUsage
+from reclaude_bot.application.device_seats import DeviceSeatSummary
 from reclaude_bot.bot.commands import admin_commands, user_commands
 from reclaude_bot.bot.handlers import build_admin_router, build_router
 from reclaude_bot.infrastructure.reclaude.models import AccountRecord, AccountsResponse, RotationQueue
@@ -51,14 +52,14 @@ async def test_status_keeps_personal_quota_and_adds_masked_account(monkeypatch, 
     quota = SimpleNamespace(session_factory=object(), status=AsyncMock(return_value=SimpleNamespace(
         association_state="ACTIVE", pending_action_kind=None, last_sampled_at=datetime(2026, 9, 29, tzinfo=UTC),
         used_usd=Decimal("25"), effective_limit_usd=Decimal("700"), remaining_usd=Decimal("675"),
-        device_id=44500, task_id=3, task_name="default", quality="VERIFIED", quota_locked=False, reset_at=None,
+        device_id=44500, task_id=3, task_name="default", quality="VERIFIED", quota_locked=False, reset_at=None, seats=2,
     )))
     usage = SimpleNamespace(get_account_usage=AsyncMock(return_value=account_summary()))
     if upstream_fails:
         usage.get_account_usage.side_effect = RuntimeError("secret upstream response")
     await handler(message=message, device_quota=quota, device_account_usage=usage)
     text = "\n".join(call.args[0] for call in message.answer.await_args_list)
-    assert "$25.00" in text and "$700.00" in text and "$675.00" in text
+    assert "$25.00" in text and "$700.00（占 2 坑）" in text and "$675.00" in text
     assert "reader@example.com" not in text and "secret upstream response" not in text
     quota.status.assert_awaited_once_with(7)
     usage.get_account_usage.assert_awaited_once_with(3)
@@ -208,10 +209,16 @@ async def test_named_task_details_survive_account_failure():
                                                                              opening_limit_usd=Decimal("575"), quota_source_estimate_usd=Decimal("2400"),
                                                                              quota_reason="PREVIOUS_ROUND_ESTIMATE", estimated_total_usd=Decimal("2700"),
                                                                              estimate_snapshot_at=None, estimate_blocked=False)
+    deps["device_seats"].summary.return_value = DeviceSeatSummary(
+        task_id=1, name="vip", total_seats=4, pending_total_seats=3, seat_change_mode="NEXT_ROUND",
+        allocated_seats=3, user_seats=((7, 2),),
+    )
     await handler(**kwargs)
     text = "\n".join(call.args[0] for call in message.answer.await_args_list)
-    assert "vip" in text and "RUNNING" in text and "$700.00" in text and "VERIFIED" in text
-    assert "本轮起始每人额度：$575.00" in text and "上一轮预估 $2400.00" in text
+    assert "vip" in text and "RUNNING" in text and "每坑额度：$700.00" in text and "VERIFIED" in text
+    assert "车位：总车位 4 | 有效成员已占 3 坑 | 下一轮改为 3 | 车位变更下一轮生效（next）" in text
+    assert "多坑成员：本地用户 7 占 2 坑" in text
+    assert "本轮起始每坑额度：$575.00" in text and "上一轮预估 $2400.00" in text
     assert "本轮已保存预估：≈$2700.00" in text
     assert "private error" not in text
 
@@ -224,6 +231,7 @@ async def test_status_without_task_preserves_personal_information(monkeypatch):
     quota = SimpleNamespace(session_factory=object(), status=AsyncMock(return_value=SimpleNamespace(
         association_state=None, pending_action_kind=None, last_sampled_at=None, used_usd=None, effective_limit_usd=None,
         remaining_usd=None, device_id=None, task_id=None, task_name=None, quality="UNKNOWN", quota_locked=False, reset_at=None,
+        seats=None,
     )))
     usage = SimpleNamespace(get_account_usage=AsyncMock())
     await handler(message=message, device_quota=quota, device_account_usage=usage)

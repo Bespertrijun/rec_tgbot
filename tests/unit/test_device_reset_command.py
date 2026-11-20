@@ -59,7 +59,7 @@ async def test_reset_passes_operator_task_and_stable_message_idempotency_key():
     await callback(message, SimpleNamespace(args="device"), service)
     assert service.reset.await_args.kwargs["operation_key"] != key
     text = message.answer.await_args.args[0]
-    assert "本轮起始每人额度：$575.00" in text and "上一轮预估 $2400.00" in text
+    assert "本轮起始每坑额度：$575.00" in text and "上一轮预估 $2400.00" in text
 
 
 async def test_reset_reports_fallback_amount():

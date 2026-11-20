@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from reclaude_bot.application.audit import audit, utcnow
 from reclaude_bot.application.device_context import DeviceTaskContext
+from reclaude_bot.application.device_seats import user_seats
 from reclaude_bot.domain.enums import TaskStatus, UserStatus
 from reclaude_bot.domain.errors import EligibilityError
 from reclaude_bot.domain.quota import ensure_utc, is_last_24h
@@ -51,6 +52,7 @@ class DeviceQuotaStatus:
     quota_unlocked_at: datetime | None = None
     association_state: str | None = None
     pending_action_kind: str | None = None
+    seats: int | None = None
 
 
 @dataclass(frozen=True)
@@ -184,7 +186,7 @@ class DeviceQuotaService:
                     select(DeviceQuotaAdjustment).where(DeviceQuotaAdjustment.ledger_id == ledger_id)
                 )
             ).all()
-        amount = self._money(task.limit_usd) + sum(
+        amount = self._money(task.limit_usd) * await user_seats(session, cycle.task_id, user_id) + sum(
             (self._money(item.amount_usd, allow_negative=True) for item in adjustments), _ZERO
         )
         return max(_ZERO, amount)
@@ -241,13 +243,15 @@ class DeviceQuotaService:
                     .order_by(DeviceQuotaCycle.reset_at.desc())
                     .limit(1)
                 )
+            seats = await user_seats(session, task.id, user_id)
             if cycle is None:
+                base_limit = self._money(task.limit_usd) * seats
                 return DeviceQuotaStatus(
                     None,
                     None,
                     _ZERO,
-                    self._money(task.limit_usd),
-                    self._money(task.limit_usd),
+                    base_limit,
+                    base_limit,
                     "UNKNOWN",
                     False,
                     None,
@@ -256,6 +260,7 @@ class DeviceQuotaService:
                     device_id=association_state[0],
                     association_state=association_state[1],
                     pending_action_kind=association_state[2],
+                    seats=seats,
                 )
 
             ledger = await session.scalar(
@@ -301,6 +306,7 @@ class DeviceQuotaService:
                 quota_unlocked_at=unlocked_at,
                 association_state=association_state[1],
                 pending_action_kind=association_state[2],
+                seats=seats,
             )
 
     async def adjust(

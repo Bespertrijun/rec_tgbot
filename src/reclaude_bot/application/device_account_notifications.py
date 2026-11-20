@@ -85,7 +85,7 @@ class DeviceAccountNotificationService:
         reset_text = f"新周期刷新时间：{format_beijing(reset_at)}。" if reset_at is not None else ""
         base_text = (
             f"任务 {html.escape(task_name)}：本轮已用额度已重置为 $0，历史记录保留；"
-            f"任务额度上限按配置为 {limit_text}。上游账号已切换，现有设备不会重新授权，"
+            f"本轮每坑额度为 {limit_text}（个人额度 = 每坑额度 × 占坑数）。上游账号已切换，现有设备不会重新授权，"
             f"后续消费从新周期基线开始统计。{reset_text}"
         )
         inserted = 0

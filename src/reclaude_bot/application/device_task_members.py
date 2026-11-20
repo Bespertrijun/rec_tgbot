@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from reclaude_bot.application.audit import audit, utcnow
 from reclaude_bot.application.device_context import SingleOrgTaskService
+from reclaude_bot.application.device_seats import allocated_seats, ensure_seat_capacity
 from reclaude_bot.application.task import ALL, ALLOWLIST, EXCLUDE
 from reclaude_bot.domain.errors import AuthenticationCircuitOpen, DomainError, EligibilityError
 from reclaude_bot.infrastructure.db.models import DeviceAssociation, DeviceTaskMember, DeviceTaskScope, User
@@ -110,6 +111,7 @@ class DeviceTaskMemberService:
                 async with session.begin():
                     scope = await self._locked_scope(session, context.task_id)
                     await self._validate_users(session, values)
+                    seats_before = await allocated_seats(session, scope)
                     now = utcnow()
 
                     if scope.scope_mode == ALL:
@@ -144,6 +146,8 @@ class DeviceTaskMemberService:
                     else:
                         raise EligibilityError("设备任务成员范围配置无效")
 
+                    await session.flush()
+                    ensure_seat_capacity(seats_before, await allocated_seats(session, scope), scope)
                     scope.updated_at = now
                     await audit(
                         session,
@@ -298,9 +302,12 @@ class DeviceTaskMemberService:
         async with self.session_factory() as session:
             async with session.begin():
                 scope = await self._locked_scope(session, context.task_id)
+                seats_before = await allocated_seats(session, scope)
                 await session.execute(delete(DeviceTaskMember).where(DeviceTaskMember.task_id == context.task_id))
                 now = utcnow()
                 scope.scope_mode = ALL
+                await session.flush()
+                ensure_seat_capacity(seats_before, await allocated_seats(session, scope), scope)
                 scope.updated_at = now
                 await audit(
                     session,

@@ -26,7 +26,8 @@ def setup(*, mode="ALLOWLIST", count=2, chat_type="private", error=None):
     users = [SimpleNamespace(id=i, email=f"user-{i}<tag>@example.com", binding_status="BOUND", status="ACTIVE") for i in range(1, count + 1)]
     members = SimpleNamespace(snapshot=AsyncMock(return_value=SimpleNamespace(covered_user_ids=tuple(range(1, count + 1)))))
     quota = SimpleNamespace(session_factory=local_user_store(users, error=error), status=AsyncMock(return_value=SimpleNamespace(
-        used_usd=Decimal("25"), remaining_usd=Decimal("675"), device_id=44500, quality="VERIFIED")))
+        used_usd=Decimal("25"), effective_limit_usd=Decimal("700"), remaining_usd=Decimal("675"), device_id=44500,
+        quality="VERIFIED", seats=1)))
     now = datetime(2026, 9, 29, tzinfo=UTC)
     account = SimpleNamespace(get_account_usage=AsyncMock(return_value=DeviceAccountUsage(
         email_masked="a<masked>@example.com", usage_updated_at=now,
@@ -51,9 +52,27 @@ async def test_taskusers_displays_local_device_accounting_and_escapes_email():
     assert "7天限额：已用 10.0%" in text and "a&lt;masked&gt;@example.com" in text
 
 
+async def test_taskusers_shows_seats_and_each_users_effective_limit():
+    from reclaude_bot.application.device_seats import DeviceSeatSummary
+
+    event, command, task, members, quota, account = setup(count=1)
+    quota.status.return_value = SimpleNamespace(used_usd=Decimal("25"), effective_limit_usd=Decimal("1150"),
+                                                remaining_usd=Decimal("1125"), device_id=44500, quality="VERIFIED", seats=2)
+    seats = SimpleNamespace(summary=AsyncMock(return_value=DeviceSeatSummary(
+        task_id=1, name="vip", total_seats=4, pending_total_seats=None, seat_change_mode="IMMEDIATE",
+        allocated_seats=2, user_seats=((1, 2),),
+    )))
+    await handler()(event, command, task, members, quota, account, seats)
+    text = event.answer.await_args.args[0]
+    assert "每坑额度 $700.00" in text and "车位：总车位 4 | 有效成员已占 2 坑 | 车位变更立即生效（now）" in text
+    assert "占坑 2 | 额度 $1150.00 | 已用 $25.00 | 剩余 $1125.00" in text
+    seats.summary.assert_awaited_once_with("vip")
+
+
 async def test_taskusers_discloses_unsynced_amounts():
     args = setup(count=1)
-    args[4].status.return_value = SimpleNamespace(used_usd=None, remaining_usd=None, device_id=44500, quality="UNKNOWN")
+    args[4].status.return_value = SimpleNamespace(used_usd=None, effective_limit_usd=Decimal("700"), remaining_usd=None,
+                                                  device_id=44500, quality="UNKNOWN", seats=1)
     await handler()(*args)
     text = args[0].answer.await_args.args[0]
     assert "待同步" in text and "剩余 未知" in text and "已用 $0.00" not in text

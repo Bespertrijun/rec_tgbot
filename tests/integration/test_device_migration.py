@@ -29,7 +29,13 @@ NEW_B2 = {"device_quota_cycles", "device_cycle_ledgers", "device_usage_snapshots
           "device_quota_adjustments", "device_notifications", "device_resample_jobs"}
 NEW_C3 = {"device_task_members"}
 NEW_RESET_NOTICES = {"device_account_notifications"}
-NEW = NEW_B1 | NEW_B2 | NEW_C3 | NEW_RESET_NOTICES
+NEW_SEATS = {"device_task_seats"}
+NEW = NEW_B1 | NEW_B2 | NEW_C3 | NEW_RESET_NOTICES | NEW_SEATS
+# Objects added by 0020_task_seats; absent whenever an older revision is compared.
+SEAT_OBJECTS = {
+    "total_seats", "pending_total_seats", "seat_change_mode", "ck_device_task_scopes_total_seats_range",
+    "ck_device_task_scopes_pending_total_seats_range", "ck_device_task_scopes_seat_change_mode",
+}
 NOW = datetime(2026, 9, 28, tzinfo=UTC)
 
 
@@ -124,6 +130,11 @@ async def schema_diff(url, *, include_c3=True, include_d2=True, include_import=T
         async with engine.connect() as connection:
             def compare(sync_connection):
                 def include(obj, name, kind, reflected, compare_to):
+                    at_head = include_c3 and include_d2 and include_import and include_reset_notices
+                    if not at_head and name in SEAT_OBJECTS:
+                        return False
+                    if kind == "table" and name in NEW_SEATS:
+                        return at_head
                     if not (include_c3 and include_d2 and include_import and include_reset_notices) and name in {
                         "baseline_fable_usd", "latest_fable_usd", "billing_valid", "billing_invalid_at",
                         "ck_device_usage_segments_baseline_fable_range", "ck_device_usage_segments_latest_fable_range",

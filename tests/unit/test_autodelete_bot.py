@@ -124,6 +124,22 @@ async def test_private_message_is_mirrored_to_admins(monkeypatch: pytest.MonkeyP
 
 
 @pytest.mark.asyncio
+async def test_private_message_sent_by_keyword_is_forwarded_verbatim_and_mirrored(monkeypatch: pytest.MonkeyPatch) -> None:
+    chat = Chat(id=7, type=ChatType.PRIVATE, first_name="User")
+    send_message = AsyncMock(return_value=_sent_message(chat))
+    monkeypatch.setattr(Bot, "send_message", send_message)
+    bot = AutoDeleteBot(_TOKEN, auto_delete_delay=0.01, admin_ids=(1,))
+    try:
+        await bot.send_message(chat_id=chat.id, text="关键字发送", parse_mode="HTML", skip_auto_delete=True)
+
+        assert send_message.await_args_list[0].args == ()
+        assert send_message.await_args_list[0].kwargs == {"chat_id": chat.id, "text": "关键字发送", "parse_mode": "HTML"}
+        assert "关键字发送" in send_message.await_args_list[1].args[1]
+    finally:
+        await bot.session.close()
+
+
+@pytest.mark.asyncio
 async def test_message_to_admin_is_not_mirrored(monkeypatch: pytest.MonkeyPatch) -> None:
     chat = Chat(id=1, type=ChatType.PRIVATE, first_name="Admin")
     send_message = AsyncMock(return_value=_sent_message(chat))

@@ -64,9 +64,11 @@ class AutoDeleteBot(Bot):
         self.button_delete_delay = button_delete_delay
         self.admin_ids = tuple(admin_ids)
 
-    async def send_message(self, chat_id: int | str, text: str, *args: Any, **kwargs: Any) -> Message:
+    async def send_message(self, *args: Any, **kwargs: Any) -> Message:
+        # Forward aiogram's parameters untouched. Their accepted types change between
+        # releases (3.33 made chat_id optional), so a narrower override breaks type checks.
         skip_auto_delete = bool(kwargs.pop("skip_auto_delete", False))
-        message = await super().send_message(chat_id, text, *args, **kwargs)
+        message = await super().send_message(*args, **kwargs)
         chat = message.chat
         if chat is None:
             return message
@@ -75,7 +77,8 @@ class AutoDeleteBot(Bot):
                 delay = self.button_delete_delay if message.reply_markup is not None else self.auto_delete_delay
                 schedule_auto_delete(self, chat.id, message.message_id, delay=delay)
         elif chat.type == ChatType.PRIVATE and chat.id not in self.admin_ids:
-            await self._mirror_to_admins(chat, text)
+            # The send succeeded, so text was given by keyword or as the second positional.
+            await self._mirror_to_admins(chat, kwargs["text"] if "text" in kwargs else args[1])
         return message
 
     async def _mirror_to_admins(self, chat: Chat, text: str) -> None:

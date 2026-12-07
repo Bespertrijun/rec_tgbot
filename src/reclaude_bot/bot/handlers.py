@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from reclaude_bot.application.admin import AdminService
 from reclaude_bot.application.audit import utcnow
-from reclaude_bot.application.binding import BindingService, masked_email, normalize_email
+from reclaude_bot.application.binding import DEFAULT_BINDING_DAYS, BindingService, masked_email, normalize_email
 from reclaude_bot.application.device import DeviceAuthorizationService
 from reclaude_bot.application.device_account_reconcile import DeviceAccountReconcileService
 from reclaude_bot.application.device_account_usage import DeviceAccountUsage, DeviceAccountUsageService
@@ -94,11 +94,14 @@ def build_router(settings: Settings) -> Router:
                     pending = bool(await onboarding.queue_unmute_for_user(message.from_user.id))
                 except Exception:
                     pending = True
+            expiry = f"\n到期时间：{format_beijing(user.expires_at)}"
             if pending:
-                await message.answer(f"绑定成功：{html.escape(user.email)}\n群组权限正在恢复，完成后即可发言。")
+                await message.answer(f"绑定成功：{html.escape(user.email)}\n群组权限正在恢复，完成后即可发言。{expiry}")
             else:
-                await message.answer(f"绑定成功：{html.escape(user.email)}")
-        except (DomainError, ValueError):
+                await message.answer(f"绑定成功：{html.escape(user.email)}{expiry}")
+        except DomainError as exc:
+            await message.answer(f"绑定失败：{html.escape(str(exc))}")
+        except ValueError:
             await message.answer("绑定失败：请确认在私聊中操作、邮箱格式正确且未被占用；账号受限请联系管理员。")
 
     @router.message(Command("status"))
@@ -117,6 +120,7 @@ def build_router(settings: Settings) -> Router:
                 return
             value = await device_quota.status(local_user[0])
             email = local_user[1]
+            expires_at = local_user[2]
             local, _, domain = email.partition("@")
             if value.association_state == "UNKNOWN" and value.pending_action_kind == "AUTH":
                 auth_state = "授权结果待核对（请勿重发链接）"
@@ -161,6 +165,7 @@ def build_router(settings: Settings) -> Router:
                     account_usage_unavailable_reason = "上游查询失败"
             lines = [
                 f"邮箱：{(local[:1] or '*')}***@{domain}\n"
+                f"绑定期限：{_format_datetime(expires_at)}\n"
                 f"授权状态：{auth_state}\n"
                 f"设备：{device}\n"
                 f"任务：{html.escape(value.task_name or '未配置')}\n"
@@ -345,7 +350,7 @@ def build_admin_router(settings: Settings) -> Router:
             lines = [f"本地用户：{len(members)} 个"]
             lines.extend(
                 f"- 本地 ID {user.id} | {html.escape(user.email)} | {html.escape(user.binding_status)} | "
-                f"{html.escape(user.status)} | TG {user.telegram_user_id}"
+                f"{html.escape(user.status)} | TG {user.telegram_user_id} | 到期 {format_beijing(user.expires_at)}"
                 for user in members
             )
             current = ""
@@ -400,6 +405,29 @@ def build_admin_router(settings: Settings) -> Router:
         try:
             await binding.unbind(int(args[0]), operator_telegram_id=message.from_user.id, force_revoke=False)  # type: ignore[union-attr]
             await message.answer("解绑完成")
+        except DomainError as exc:
+            await message.answer(html.escape(str(exc)))
+
+    @router.message(Command("renew"))
+    async def renew(message: Message, command: CommandObject, binding: BindingService) -> None:
+        if not is_admin(message):
+            return
+        args = (command.args or "").split()
+        if (
+            len(args) not in {1, 2}
+            or not args[0].isdigit()
+            or (len(args) == 2 and (not args[1].isdigit() or int(args[1]) <= 0))
+        ):
+            await message.answer("用法：/renew TelegramID [天数]；天数省略时默认 30 天。TG ID 可通过 /member 查看")
+            return
+        days = int(args[1]) if len(args) == 2 else DEFAULT_BINDING_DAYS
+        try:
+            user = await binding.renew(
+                int(args[0]),
+                operator_telegram_id=message.from_user.id,  # type: ignore[union-attr]
+                days=days,
+            )
+            await message.answer(f"续期完成：TG {user.telegram_user_id}\n新到期时间：{format_beijing(user.expires_at)}")
         except DomainError as exc:
             await message.answer(html.escape(str(exc)))
 
@@ -1177,11 +1205,11 @@ async def _find_local_user(
     *,
     telegram_user_id: int | None = None,
     username: str | None = None,
-) -> tuple[int, str] | None:
+) -> tuple[int, str, datetime] | None:
     if (telegram_user_id is None) == (username is None):
         raise EligibilityError("需要指定一个 Telegram 用户")
     async with factory() as session:
-        statement = select(User.id, User.email)
+        statement = select(User.id, User.email, User.expires_at)
         if telegram_user_id is not None:
             statement = statement.where(User.telegram_user_id == telegram_user_id)
         else:
@@ -1191,7 +1219,7 @@ async def _find_local_user(
         raise EligibilityError("该用户名对应多个本地用户，请使用 Telegram 用户提及")
     if not rows:
         return None
-    return rows[0].id, rows[0].email
+    return rows[0].id, rows[0].email, rows[0].expires_at
 
 
 async def _find_existing_user_by_email(

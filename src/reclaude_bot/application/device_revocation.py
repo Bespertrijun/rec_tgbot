@@ -86,6 +86,7 @@ class DeviceRevocationService:
         operator_id: int | None = None,
         quota_cycle_id: int | None = None,
         quota_ledger_id: int | None = None,
+        expiration: bool = False,
     ) -> DeviceAuthorizationResult | None:
         if isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0:
             raise EligibilityError("本地用户 ID 无效")
@@ -100,13 +101,15 @@ class DeviceRevocationService:
             self._positive_id(quota_ledger_id, "设备账本 ID")
             if operator_id is not None:
                 raise EligibilityError("自动额度撤销不能指定用户或管理员操作者")
+        if expiration and (operator_id is not None or quota_cycle_id is not None):
+            raise EligibilityError("到期撤销不能指定用户、管理员或额度操作者")
 
         target = await self._discover_target(user_id, association_id)
         if target is None:
             await self._confirm_no_current_association(user_id)
             return None
 
-        end_reason = "QUOTA" if quota_cycle_id is not None else None
+        end_reason = "QUOTA" if quota_cycle_id is not None else "EXPIRED" if expiration else None
         reserved = await self._reserve(
             user_id,
             target,
@@ -146,6 +149,9 @@ class DeviceRevocationService:
             return await self._mark_unknown_with_callback(reserved, "REVOKE_INVALID_RESPONSE")
         result = await self._finalize_success(reserved)
         return await self._after_revoked_result(result)
+
+    async def deauth_expired(self, user_id: int) -> DeviceAuthorizationResult | None:
+        return await self.deauth(user_id, expiration=True)
 
     async def deauth_quota(
         self,
@@ -367,10 +373,10 @@ class DeviceRevocationService:
         if (
             entry.actor_type == "SYSTEM"
             and entry.actor_telegram_id is None
-            and details.get("end_reason") == "QUOTA"
-            and association.end_reason == "QUOTA"
+            and details.get("end_reason") in {"QUOTA", "EXPIRED"}
+            and association.end_reason == details.get("end_reason")
         ):
-            return None, "QUOTA"
+            return None, details["end_reason"]
         raise EligibilityError("撤销动作原始操作者无效，不能自动核对")
 
     async def _discover_target(self, user_id: int, association_id: int | None) -> _AssociationTarget | None:
@@ -500,6 +506,22 @@ class DeviceRevocationService:
                                 association.updated_at = action.updated_at
                                 await self._audit_revoke(session, user, association, action, operator_id, "DEVICE_REVOKE_UNKNOWN")
                             if (
+                                end_reason == "EXPIRED"
+                                and action.status == "PENDING"
+                                and action.attempt_count == 0
+                                and association.state == "PENDING_REVOKE"
+                                and association.end_reason == "EXPIRED"
+                            ):
+                                return _RevocationReservation(
+                                    association_id=association.id,
+                                    action_id=action.id,
+                                    task_id=association.task_id,
+                                    device_id=association.device_id,
+                                    user_id=user_id,
+                                    operator_id=None,
+                                    end_reason="EXPIRED",
+                                )
+                            if (
                                 end_reason == "QUOTA"
                                 and action.status == "PENDING"
                                 and action.attempt_count == 0
@@ -567,8 +589,8 @@ class DeviceRevocationService:
                             raise EligibilityError("额度撤销条件已变化，未开始撤销")
                     association.state = "PENDING_REVOKE"
                     association.updated_at = now
-                    if resolved_end_reason == "QUOTA":
-                        association.end_reason = "QUOTA"
+                    if resolved_end_reason in {"QUOTA", "EXPIRED"}:
+                        association.end_reason = resolved_end_reason
                     action = DeviceAction(
                         association_id=association.id,
                         kind="REVOKE",
@@ -819,7 +841,7 @@ class DeviceRevocationService:
         audit_action: str,
     ) -> None:
         reason = association.end_reason or ("ADMIN_DEAUTH" if operator_id is not None else "USER_DEAUTH")
-        system_action = reason == "QUOTA"
+        system_action = reason in {"QUOTA", "EXPIRED"}
         actor_id = (
             None
             if system_action

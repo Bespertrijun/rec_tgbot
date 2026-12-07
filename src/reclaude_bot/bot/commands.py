@@ -29,6 +29,7 @@ _ADMIN_COMMANDS: tuple[tuple[str, str], ...] = (
     ("ban", "禁用用户"),
     ("unban", "解禁用户"),
     ("unbind", "解绑用户"),
+    ("renew", "按 Telegram ID 续期"),
     ("device", "查看组织设备"),
     ("authuser", "按邮箱关联组织设备"),
     ("deauthuser", "按邮箱撤销用户设备"),

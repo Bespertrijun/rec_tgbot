@@ -288,7 +288,7 @@ async def test_bounded_enforcement_does_not_forever_skip_later_active_user(lifec
     cycle_id = await ready_cycle(factory)
     async with factory.begin() as session:
         session.add(User(id=3, telegram_user_id=1003, email="3@example.invalid", email_normalized="3@example.invalid",
-                         bound_at=NOW, updated_at=NOW))
+                         bound_at=NOW, expires_at=NOW + timedelta(days=30), updated_at=NOW))
         # Earlier ledgers can exist for users who received a transfer but have no device.
         for user_id in (1, 2):
             session.add(DeviceCycleLedger(user_id=user_id, cycle_id=cycle_id, task_id=1,
@@ -308,7 +308,7 @@ async def test_bounded_reauthorization_scan_eventually_notifies_later_users(life
     cycle_id = await ready_cycle(factory)
     async with factory.begin() as session:
         session.add(User(id=3, telegram_user_id=1003, email="3@example.invalid", email_normalized="3@example.invalid",
-                         bound_at=NOW, updated_at=NOW))
+                         bound_at=NOW, expires_at=NOW + timedelta(days=30), updated_at=NOW))
         session.add(Device(org_id=178, device_id=44503, name="third", first_synced_at=NOW, last_synced_at=NOW))
     for user_id, device_id in [(1, 44500), (2, 44501), (3, 44503)]:
         await metered_user(factory, cycle_id, "700", user_id=user_id, device_id=device_id)

@@ -16,6 +16,7 @@ from reclaude_bot.application.quota import QuotaService
 from reclaude_bot.application.task import QuotaTaskService
 from reclaude_bot.domain.errors import AuthenticationCircuitOpen
 from reclaude_bot.domain.quota import ensure_utc
+from reclaude_bot.jobs.binding_expiration import BindingExpirationWorker
 from reclaude_bot.jobs.onboarding import OnboardingWorker
 from reclaude_bot.jobs.usage_poll import poll_once
 
@@ -36,6 +37,7 @@ class BackgroundJobs:
         device_account_reconcile: DeviceAccountReconcileService | None = None,
         device_account_notifications: DeviceAccountNotificationService | None = None,
         device_account_usage: DeviceAccountUsageService | None = None,
+        binding_expiration: BindingExpirationWorker | None = None,
     ) -> None:
         device_services = (device_cycle, device_sampling, device_actions)
         if any(service is not None for service in device_services) and not all(
@@ -51,6 +53,7 @@ class BackgroundJobs:
         self.device_account_notifications = device_account_notifications
         self.device_account_usage = device_account_usage
         self.onboarding = onboarding
+        self.binding_expiration = binding_expiration
         self.task_service = task_service
         self.gate = getattr(actions, "gate", None)
         self._shutdown = asyncio.Event()
@@ -68,6 +71,8 @@ class BackgroundJobs:
         self.started_at = datetime.now(UTC)
         if self.onboarding is not None:
             await self.onboarding.start()
+        if self.binding_expiration is not None:
+            await self.binding_expiration.start()
         if not start_quota:
             return
         if self.task_service is not None:
@@ -82,6 +87,8 @@ class BackgroundJobs:
         await self._cancel_quota_loop()
         if self.onboarding is not None:
             await self.onboarding.stop()
+        if self.binding_expiration is not None:
+            await self.binding_expiration.stop()
 
     async def start_quota_task(self, name: str | None = None, operator_id: int | None = None, *, persist: bool = True) -> bool:
         """Start at most one shared quota loop, after its durable transition has succeeded.

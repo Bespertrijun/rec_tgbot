@@ -1,4 +1,3 @@
-from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -19,14 +18,7 @@ def message():
 
 
 def user(index, email):
-    return SimpleNamespace(
-        id=index,
-        email=email,
-        binding_status="BOUND",
-        status="ACTIVE",
-        telegram_user_id=300 + index,
-        expires_at=datetime(2026, 12, 2, tzinfo=UTC),
-    )
+    return SimpleNamespace(id=index, email=email, binding_status="BOUND", status="ACTIVE", telegram_user_id=300 + index)
 
 
 async def test_member_handler_escapes_local_fields_and_reports_local_ids():

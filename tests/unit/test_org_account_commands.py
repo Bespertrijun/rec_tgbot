@@ -48,7 +48,7 @@ async def test_status_keeps_personal_quota_and_adds_masked_account(monkeypatch, 
     handler = command_callbacks(build_router(settings()))["status"]
     message = SimpleNamespace(from_user=SimpleNamespace(id=55, username="reader"), answer=AsyncMock())
     monkeypatch.setattr("reclaude_bot.bot.handlers._record_username_safely_from_store", AsyncMock())
-    monkeypatch.setattr("reclaude_bot.bot.handlers._find_local_user", AsyncMock(return_value=(7, "reader@example.com", datetime(2026, 12, 1, tzinfo=UTC))))
+    monkeypatch.setattr("reclaude_bot.bot.handlers._find_local_user", AsyncMock(return_value=(7, "reader@example.com")))
     quota = SimpleNamespace(session_factory=object(), status=AsyncMock(return_value=SimpleNamespace(
         association_state="ACTIVE", pending_action_kind=None, last_sampled_at=datetime(2026, 9, 29, tzinfo=UTC),
         used_usd=Decimal("25"), effective_limit_usd=Decimal("700"), remaining_usd=Decimal("675"),
@@ -227,7 +227,7 @@ async def test_status_without_task_preserves_personal_information(monkeypatch):
     handler = command_callbacks(build_router(settings()))["status"]
     message = SimpleNamespace(from_user=SimpleNamespace(id=55, username=None), answer=AsyncMock())
     monkeypatch.setattr("reclaude_bot.bot.handlers._record_username_safely_from_store", AsyncMock())
-    monkeypatch.setattr("reclaude_bot.bot.handlers._find_local_user", AsyncMock(return_value=(7, "reader@example.com", datetime(2026, 12, 1, tzinfo=UTC))))
+    monkeypatch.setattr("reclaude_bot.bot.handlers._find_local_user", AsyncMock(return_value=(7, "reader@example.com")))
     quota = SimpleNamespace(session_factory=object(), status=AsyncMock(return_value=SimpleNamespace(
         association_state=None, pending_action_kind=None, last_sampled_at=None, used_usd=None, effective_limit_usd=None,
         remaining_usd=None, device_id=None, task_id=None, task_name=None, quality="UNKNOWN", quota_locked=False, reset_at=None,

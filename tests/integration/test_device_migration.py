@@ -131,7 +131,7 @@ async def schema_diff(url, *, include_c3=True, include_d2=True, include_import=T
             def compare(sync_connection):
                 def include(obj, name, kind, reflected, compare_to):
                     at_head = include_c3 and include_d2 and include_import and include_reset_notices
-                    if not at_head and name in SEAT_OBJECTS | {"expires_at", "ix_users_binding_expiry"}:
+                    if not at_head and name in SEAT_OBJECTS:
                         return False
                     if kind == "table" and name in NEW_SEATS:
                         return at_head
@@ -176,11 +176,7 @@ def test_upgrade_preserves_legacy_rows_and_empty_downgrade_is_reversible(migrati
     after_tables, after_rows, version = asyncio.run(inspect_database(migration_url))
     assert after_tables == before_tables | NEW
     assert version == ScriptDirectory.from_config(config).get_current_head()
-    for name, old_rows in before_rows.items():
-        if name == "users":
-            assert [tuple(row[:-1]) for row in after_rows[name]] == [tuple(row) for row in old_rows]
-        else:
-            assert after_rows[name] == old_rows
+    assert {name: after_rows[name] for name in before_rows} == before_rows
     assert all(after_rows[name] == [] for name in NEW)
     assert asyncio.run(schema_diff(migration_url)) == []
     command.downgrade(config, PREVIOUS)

@@ -473,8 +473,7 @@ class DeviceAdminService:
     ) -> tuple[DeviceTaskContext, tuple[int, int] | None]:
         scope = await self._locked_scope(session, context)
         user = DeviceAuthorizationService._require_eligible_user(
-            await session.scalar(select(User).where(User.id == user_id).with_for_update()),
-            now=self._now(),
+            await session.scalar(select(User).where(User.id == user_id).with_for_update())
         )
         if not await DeviceAuthorizationService._scope_allows_user(session, scope, user_id):
             raise EligibilityError("用户不在当前设备任务范围内")

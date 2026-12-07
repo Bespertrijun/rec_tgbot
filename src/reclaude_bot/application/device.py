@@ -185,8 +185,7 @@ class DeviceAuthorizationService:
                 async with session.begin():
                     scope = await self._locked_scope(session, context)
                     user = self._require_eligible_user(
-                        await session.scalar(select(User).where(User.id == user_id).with_for_update()),
-                        now=now,
+                        await session.scalar(select(User).where(User.id == user_id).with_for_update())
                     )
 
                     open_associations = list(
@@ -295,8 +294,7 @@ class DeviceAuthorizationService:
             async with session.begin():
                 scope = await self._locked_scope(session, context)
                 user = self._require_eligible_user(
-                    await session.scalar(select(User).where(User.id == user_id).with_for_update()),
-                    now=self._now(),
+                    await session.scalar(select(User).where(User.id == user_id).with_for_update())
                 )
                 association, action = await self._locked_reservation(session, reservation)
                 if action.status != "PENDING" or action.attempt_count != 0:
@@ -613,13 +611,11 @@ class DeviceAuthorizationService:
         )
 
     @staticmethod
-    def _require_eligible_user(user: User | None, *, now: datetime) -> User:
+    def _require_eligible_user(user: User | None) -> User:
         if user is None or user.binding_status != BindingStatus.BOUND.value:
             raise EligibilityError("用户尚未完成本地绑定")
         if user.status != UserStatus.ACTIVE.value:
             raise EligibilityError("账号已被禁用，无法授权设备")
-        if ensure_utc(user.expires_at) <= ensure_utc(now):
-            raise EligibilityError("绑定已到期，请联系管理员续期")
         return user
 
     @staticmethod

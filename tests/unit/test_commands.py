@@ -25,7 +25,7 @@ async def test_register_command_menus_sets_public_and_admin_scopes() -> None:
 
     assert isinstance(calls[0].kwargs["scope"], BotCommandScopeDefault)
     public = {"start", "bind", "status", "account", "auth", "deauth", "send"}
-    admin = {"sync", "member", "setquota", "ban", "unban", "unbind", "renew", "device", "authuser", "deauthuser", "audit", "groups",
+    admin = {"sync", "member", "setquota", "ban", "unban", "unbind", "device", "authuser", "deauthuser", "audit", "groups",
              "newtask", "deltatask", "task", "starttask", "stoptask", "startstats", "stopstats", "addtaskmember",
              "deletetaskmember", "settaskquota", "settaskseats", "seatmode", "setuserseats", "taskusers", "update", "recovery_enable", "reset"}
     assert {entry["command"] for entry in _commands(calls[0])} == public

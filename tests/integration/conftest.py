@@ -145,7 +145,7 @@ async def lifecycle_db(request):
         async with factory.begin() as session:
             session.add_all([
                 User(id=i, telegram_user_id=1000 + i, email=f"{i}@example.invalid", email_normalized=f"{i}@example.invalid",
-                     reclaude_user_id=f"legacy-{i}", bound_at=device_now, expires_at=datetime(2099, 1, 1, tzinfo=UTC), updated_at=device_now)
+                     reclaude_user_id=f"legacy-{i}", bound_at=device_now, updated_at=device_now)
                 for i in (1, 2)
             ])
             session.add_all([

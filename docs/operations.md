@@ -138,7 +138,7 @@ and does not revoke a device. `/unbind` refuses while an association is open; co
 
 New and self-rebound users receive a 30-day binding expiry; repeating the same bound `/bind`
 does not extend it. Existing users at the `0021_user_binding_expiration` migration expire at
-2026-12-02 00:00:00 Beijing time. An independent worker revokes an expired user's open device
+2027-02-01 00:00:00 Beijing time. An independent worker revokes an expired user's open device
 as `SYSTEM/EXPIRED` and marks the user unbound only after every association has ended. Failed
 or uncertain revocations remain bound and are retried; expired users cannot authorize devices
 or restore themselves through `/bind`. Admin `/renew <TelegramID> [days]` defaults to 30 days,

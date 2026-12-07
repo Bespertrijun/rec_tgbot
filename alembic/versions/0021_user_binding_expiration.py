@@ -9,7 +9,7 @@ down_revision = "0020_task_seats"
 branch_labels = None
 depends_on = None
 
-_EXISTING_USER_EXPIRES_AT = "2026-12-01 16:00:00+00:00"
+_EXISTING_USER_EXPIRES_AT = "2027-01-31 16:00:00+00:00"
 
 
 def upgrade() -> None:

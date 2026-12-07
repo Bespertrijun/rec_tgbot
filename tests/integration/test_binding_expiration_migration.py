@@ -12,7 +12,7 @@ from tests.integration.test_device_migration import config_for, inspect_database
 from tests.integration.test_device_migration import migration_url as shared_migration_url
 
 migration_url = shared_migration_url
-EXPECTED = datetime(2026, 12, 1, 16, 0, tzinfo=UTC)
+EXPECTED = datetime(2027, 1, 31, 16, 0, tzinfo=UTC)
 
 
 async def fetch_expiry(url):

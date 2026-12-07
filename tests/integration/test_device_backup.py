@@ -22,8 +22,8 @@ async def seed_and_read(url, *, seed=False):
         async with engine.begin() as conn:
             if seed:
                 statements = [
-                    "INSERT INTO users (id,telegram_user_id,email,email_normalized,binding_status,status,baseline_status,bound_at,updated_at) "
-                    "VALUES (900,1900,'backup@example.invalid','backup@example.invalid','BOUND','ACTIVE','UNKNOWN',now(),now())",
+                    "INSERT INTO users (id,telegram_user_id,email,email_normalized,binding_status,status,baseline_status,bound_at,expires_at,updated_at) "
+                    "VALUES (900,1900,'backup@example.invalid','backup@example.invalid','BOUND','ACTIVE','UNKNOWN',now(),now()+interval '30 days',now())",
                     "INSERT INTO device_task_scopes (task_id,org_id,scope_mode,created_at,updated_at) VALUES (1,178,'ALL',now(),now())",
                     "INSERT INTO devices (org_id,device_id,name,first_synced_at,last_synced_at) VALUES (178,44500,'backup',now(),now())",
                     "INSERT INTO device_associations (id,user_id,task_id,org_id,device_id,state,started_at,updated_at) "

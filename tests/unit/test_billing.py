@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from reclaude_bot.domain.billing import fable_total_usd
+from reclaude_bot.domain.billing import FABLE_SURCHARGE_MULTIPLIER, fable_total_usd
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "devices" / "usage_fable_30d.json"
 
@@ -13,13 +13,13 @@ def breakdown(*entries):
     return {"breakdown": [{"model": model, "total_usd": amount} for model, amount in entries]}
 
 
-def test_observed_mixed_model_response_reconciles_and_only_doubles_fable():
+def test_observed_mixed_model_response_reconciles_and_weights_fable_at_two_and_a_half_times():
     payload = json.loads(FIXTURE.read_text())
     total = Decimal(payload["overview"]["total_usd"])
     fable = fable_total_usd(total, payload["models"])
     assert payload["range"] == "30d"
     assert fable == Decimal("798.2841590000")
-    assert total + fable == Decimal("1761.2861949000")
+    assert total + fable * FABLE_SURCHARGE_MULTIPLIER == Decimal("2160.4282744000")
 
 
 def test_all_fable_models_contribute_and_other_models_are_unchanged():

@@ -199,7 +199,7 @@ def test_pending_segment_does_not_invent_zero_consumption(migration_url):
     assert ensure_utc(queued.sampled_at) < ensure_utc(after["audit_logs"][-1]["created_at"])
     service = DeviceLedgerService(async_sessionmaker(), 178)
     assert service._apply_sample(pending, queued, zero_origin=True)
-    assert pending.confirmed_used_usd == Decimal("50") and pending.billing_valid
+    assert pending.confirmed_used_usd == Decimal("60") and pending.billing_valid
     assert pending.billing_invalid_at is None
 
 
@@ -213,7 +213,7 @@ def test_queued_complete_sample_can_recover_bad_evidence_before_migration_time(m
     assert ensure_utc(segment.billing_invalid_at) < ensure_utc(queued.sampled_at) < ensure_utc(after["audit_logs"][-1]["created_at"])
     service = DeviceLedgerService(async_sessionmaker(), 178)
     assert service._apply_sample(segment, queued, zero_origin=False)
-    assert segment.confirmed_used_usd == Decimal("120") and segment.billing_valid
+    assert segment.confirmed_used_usd == Decimal("142.5") and segment.billing_valid
     assert segment.latest_fable_usd == Decimal("125") and segment.billing_invalid_at is None
 
 

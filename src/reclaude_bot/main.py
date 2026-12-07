@@ -10,6 +10,7 @@ from reclaude_bot.application.account_usage_refresh import AccountUsageRefreshSe
 from reclaude_bot.application.actions import DeviceQuotaActionService, QuotaActionService
 from reclaude_bot.application.admin import AdminService
 from reclaude_bot.application.binding import BindingService
+from reclaude_bot.application.binding_expiration import BindingExpirationService
 from reclaude_bot.application.device import DeviceAuthorizationService
 from reclaude_bot.application.device_account_notifications import DeviceAccountNotificationService
 from reclaude_bot.application.device_account_reconcile import DeviceAccountReconcileService
@@ -39,6 +40,7 @@ from reclaude_bot.bot.handlers import build_admin_router, build_router
 from reclaude_bot.config import get_settings
 from reclaude_bot.infrastructure.db.database import create_session_factory
 from reclaude_bot.infrastructure.reclaude.client import ReclaudeClient
+from reclaude_bot.jobs.binding_expiration import BindingExpirationWorker
 from reclaude_bot.jobs.onboarding import OnboardingWorker
 from reclaude_bot.jobs.scheduler import BackgroundJobs
 from reclaude_bot.logging import configure_logging
@@ -131,6 +133,12 @@ async def run() -> None:
         before_revoke=device_sampling.before_revoke,
         after_revoked=device_sampling.after_revoked,
     )
+    binding_expiration = BindingExpirationService(
+        session_factory,
+        device_revocation,
+        user_notify_callback=user_notify,
+    )
+    binding_expiration_worker = BindingExpirationWorker(binding_expiration)
     device_quota_actions = DeviceQuotaActionService(
         session_factory,
         device_quota,
@@ -193,6 +201,7 @@ async def run() -> None:
         device_actions=device_quota_actions,
         device_account_reconcile=device_account_reconcile,
         device_account_notifications=device_account_notifications,
+        binding_expiration=binding_expiration_worker,
     )
     updater = UpdateService(settings)
     dp = Dispatcher()

@@ -113,6 +113,8 @@ async def test_main_injects_device_services_fresh_query_and_write_gate_without_l
     assert jobs_created[0].device_account_usage is dispatchers[0]["device_account_usage"]
     assert jobs_created[0].device_actions is actions
     assert jobs_created[0].device_sampling is not None
+    assert jobs_created[0].binding_expiration.service.revocation is actions.revocation
+    assert jobs_created[0].binding_expiration.service.user_notify_callback is not None
     await jobs_created[0].device_cycle.sync()
     gateway.members.assert_not_called()
     gateway.assign.assert_not_called()

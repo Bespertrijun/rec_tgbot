@@ -41,6 +41,7 @@ async def _add_bound_user(factory, now: datetime, user_id: int) -> None:
                     binding_status="BOUND",
                     status="ACTIVE",
                     bound_at=now,
+                    expires_at=now + timedelta(days=30),
                     updated_at=now,
                 )
             )

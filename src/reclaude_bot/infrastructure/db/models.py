@@ -44,6 +44,7 @@ class User(Base):
         UniqueConstraint("telegram_user_id", name="uq_users_telegram_user_id"),
         UniqueConstraint("email_normalized", name="uq_users_email_normalized"),
         UniqueConstraint("reclaude_user_id", name="uq_users_reclaude_user_id"),
+        Index("ix_users_binding_expiry", "binding_status", "expires_at"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -56,6 +57,7 @@ class User(Base):
     status: Mapped[str] = mapped_column(String(32), default=UserStatus.ACTIVE.value, nullable=False)
     baseline_status: Mapped[str] = mapped_column(String(32), default=BaselineStatus.UNKNOWN.value, nullable=False)
     bound_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 

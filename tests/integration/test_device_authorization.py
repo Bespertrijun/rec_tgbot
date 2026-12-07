@@ -68,7 +68,7 @@ async def test_stopped_task_authorizes_once_and_preserves_local_identity_and_evi
         assert await session.scalar(select(func.count()).select_from(DeviceCycleLedger)) == 0
 
 
-@pytest.mark.parametrize("case", ["missing", "unbound", "banned", "excluded", "empty_allowlist", "quota", "occupied", "invalid_id"])
+@pytest.mark.parametrize("case", ["missing", "unbound", "banned", "expired_binding", "excluded", "empty_allowlist", "quota", "occupied", "invalid_id"])
 async def test_local_rejections_do_not_call_rec(lifecycle_db, case):
     factory, _ = lifecycle_db
     service, gateway, quota, _ = auth_fixture(factory)
@@ -77,13 +77,15 @@ async def test_local_rejections_do_not_call_rec(lifecycle_db, case):
         user_id = 999
     elif case == "invalid_id":
         user_id = True
-    elif case in {"unbound", "banned"}:
+    elif case in {"unbound", "banned", "expired_binding"}:
         async with factory.begin() as session:
             user = await session.get(User, 1)
             if case == "unbound":
                 user.binding_status = "UNBOUND"
-            else:
+            elif case == "banned":
                 user.status = "BANNED"
+            else:
+                user.expires_at = NOW
     elif case == "excluded":
         await DeviceTaskMemberService(factory, 178).delete_members(None, [1], 99)
     elif case == "empty_allowlist":

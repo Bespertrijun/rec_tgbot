@@ -136,6 +136,15 @@ Admin `/deauthuser <email>` uses the same identity lookup. Ban only disables a l
 and does not revoke a device. `/unbind` refuses while an association is open; complete
 `/deauthuser` and wait for confirmed revocation first.
 
+New and self-rebound users receive a 30-day binding expiry; repeating the same bound `/bind`
+does not extend it. Existing users at the `0021_user_binding_expiration` migration expire at
+2026-12-02 00:00:00 Beijing time. An independent worker revokes an expired user's open device
+as `SYSTEM/EXPIRED` and marks the user unbound only after every association has ended. Failed
+or uncertain revocations remain bound and are retried; expired users cannot authorize devices
+or restore themselves through `/bind`. Admin `/renew <TelegramID> [days]` defaults to 30 days,
+extends from the later of now and the previous expiry, restores an expired user to bound, and
+shows the new Beijing expiry. Use `/member` to copy the Telegram ID and inspect each expiry.
+
 Quota usage is cumulative across device changes. Transfers and limit increases do not
 unlock a quota lock. A fresh, verified account/cycle reading with weekly use below 100%
 allows final-24-hour authorization and exempts automatic quota deauth. The bot sends a
@@ -143,9 +152,9 @@ durable `/auth` notice only while the user remains bound, active, and in the cur
 scope.
 
 Device quotas use subscription-equivalent dollars: all `claude-fable-*` models
-(and the `claude-fable` family name) count at twice REC's API amount; other models
+(and the `claude-fable` family name) count at 2.5 times REC's API amount; other models
 count at their API amount. Each segment charges the change in the API total plus
-the change in its Fable subtotal. Both are captured at import/reset, so usage from
+1.5 times the change in its Fable subtotal. Both are captured at import/reset, so usage from
 before the baseline is excluded. Explicit `--used` amounts are already confirmed
 quota spend and are not multiplied. REC snapshots retain their original API totals
 and complete model payloads for reconciliation. Nonzero samples require a complete
@@ -162,10 +171,17 @@ normal sampling. Existing task limits, adjustments, transfers, locks, and explic
 import amounts keep their nominal values; the next round uses the corrected estimate.
 The upgrade can therefore bring a user to their existing quota threshold.
 
+Migration `0022_fable_2_5x_billing` recalculates the current round from its stored
+API and raw Fable endpoints, including ended device associations, without requiring
+the original snapshots again. Valid segments move from twice to 2.5 times Fable's
+API amount; incomplete billing, review states, and ledger high-water marks are
+preserved. Earlier rounds remain unchanged, old capacity estimates are invalidated,
+and each current ledger receives a `DEVICE_FABLE_RATE_MIGRATED` audit record.
+
 Before upgrading, retain a database backup. Once Fable endpoint data is recorded,
-the migration refuses a schema-only downgrade, which would mix corrected balances
-with the old accounting formula. Restore the matching pre-upgrade backup and code
-when rolling back this billing change.
+the billing migrations refuse a downgrade that would mix corrected balances with
+an old accounting formula. Restore the matching pre-upgrade backup and code when
+rolling back these billing changes.
 
 ## Incident records
 

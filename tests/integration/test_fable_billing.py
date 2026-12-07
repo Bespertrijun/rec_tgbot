@@ -44,8 +44,12 @@ async def model_snapshot(factory, total: str, fable: str, *, sampled=None, omit_
         return row.id
 
 
-@pytest.mark.parametrize("total,fable,expected", [("20", "20", "40"), ("50", "20", "70")])
-async def test_new_device_charges_only_fable_twice_and_preserves_api_snapshot(lifecycle_db, total, fable, expected):
+@pytest.mark.parametrize("total,fable,expected", [
+    ("20", "20", "50"),
+    ("50", "20", "80"),
+    ("0.0000000003", "0.0000000003", "0.0000000008"),
+])
+async def test_new_device_charges_only_fable_two_and_a_half_times_and_preserves_api_snapshot(lifecycle_db, total, fable, expected):
     factory, _ = lifecycle_db
     cycle_id = await cycle(factory)
     association_id = await association(factory)
@@ -72,7 +76,7 @@ async def test_replaying_weighted_sample_does_not_charge_fable_again(lifecycle_d
     first = await service.apply(association_id, cycle_id, sample_id)
     repeated = await service.apply(association_id, cycle_id, sample_id)
 
-    assert first.confirmed_used_usd == Decimal("160")
+    assert first.confirmed_used_usd == Decimal("190")
     assert repeated == first
 
 
@@ -89,7 +93,7 @@ async def test_existing_device_subtracts_fable_already_present_at_baseline(lifec
         await model_snapshot(factory, "130", "70", sampled=NOW + timedelta(minutes=2)),
     )
 
-    assert result.confirmed_used_usd == Decimal("40")
+    assert result.confirmed_used_usd == Decimal("45")
     assert result.quality == "NEEDS_REVIEW"  # The reused device's original attribution gap remains.
 
 
@@ -105,7 +109,7 @@ async def test_fable_counter_regression_is_reviewed_even_when_api_total_increase
         await model_snapshot(factory, "130", "50", sampled=NOW + timedelta(minutes=2)),
     )
 
-    assert result.confirmed_used_usd == Decimal("160")
+    assert result.confirmed_used_usd == Decimal("190")
     assert result.quality == "NEEDS_REVIEW"
 
 
@@ -118,7 +122,7 @@ async def test_same_timestamp_with_different_model_costs_is_not_an_idempotent_sa
 
     result = await service.apply(association_id, cycle_id, await model_snapshot(factory, "100", "70"))
 
-    assert result.confirmed_used_usd == Decimal("160")
+    assert result.confirmed_used_usd == Decimal("190")
     assert result.quality == "NEEDS_REVIEW"
 
 
@@ -134,7 +138,7 @@ async def test_missing_model_detail_preserves_confirmed_spend_and_requires_revie
         await model_snapshot(factory, "130", "70", sampled=NOW + timedelta(minutes=2), omit_models=True),
     )
 
-    assert result.confirmed_used_usd == Decimal("160")
+    assert result.confirmed_used_usd == Decimal("190")
     assert result.quality == "NEEDS_REVIEW"
 
 
@@ -157,7 +161,7 @@ async def test_reset_starts_at_zero_and_only_charges_new_weighted_spend(lifecycl
         await model_snapshot(factory, "130", "70", sampled=rt.clock[0]),
     )
 
-    assert result.confirmed_used_usd == Decimal("40")
+    assert result.confirmed_used_usd == Decimal("45")
     assert result.quality == "VERIFIED"
 
 
@@ -172,7 +176,7 @@ async def test_explicit_imported_spend_is_not_multiplied_with_fable_baseline(lif
     service, _ = ledger_service(factory)
     result = await service.apply(imported.association_id, cycle_id, await model_snapshot(factory, "130", "70"))
 
-    assert result.confirmed_used_usd == Decimal("65")
+    assert result.confirmed_used_usd == Decimal("70")
     assert result.quality == "VERIFIED"
 
 
@@ -187,8 +191,8 @@ async def test_account_capacity_estimate_uses_subscription_weighted_spend(lifecy
 
     result = await account.get_account_usage(1)
 
-    assert result.managed_used_usd == Decimal("140")
-    assert result.estimated_total_usd == Decimal("1400")
+    assert result.managed_used_usd == Decimal("160")
+    assert result.estimated_total_usd == Decimal("1600")
     assert result.estimate_reason is None
 
 
@@ -229,13 +233,13 @@ async def test_invalid_samples_cannot_lower_the_trusted_fable_counter_before_rec
         await model_snapshot(factory, "120", "50", sampled=NOW + timedelta(minutes=2),
                              omit_models=invalid_sample == "missing_models"),
     )
-    assert invalid.confirmed_used_usd == Decimal("160")
+    assert invalid.confirmed_used_usd == Decimal("190")
     assert invalid.quality == "NEEDS_REVIEW"
     still_regressed = await service.apply(
         association_id, cycle_id,
         await model_snapshot(factory, "200", "55", sampled=NOW + timedelta(minutes=3)),
     )
-    assert still_regressed.confirmed_used_usd == Decimal("160")
+    assert still_regressed.confirmed_used_usd == Decimal("190")
     assert still_regressed.quality == "NEEDS_REVIEW"
     async with factory() as session:
         segment = await session.get(DeviceUsageSegment, first.segment_id)
@@ -247,7 +251,7 @@ async def test_invalid_samples_cannot_lower_the_trusted_fable_counter_before_rec
         association_id, cycle_id,
         await model_snapshot(factory, "210", "65", sampled=NOW + timedelta(minutes=4)),
     )
-    assert recovered.confirmed_used_usd == Decimal("275")
+    assert recovered.confirmed_used_usd == Decimal("307.5")
     assert recovered.quality == "NEEDS_REVIEW"
     async with factory() as session:
         assert (await session.get(DeviceUsageSegment, first.segment_id)).billing_valid is True
@@ -265,7 +269,7 @@ async def test_invalid_billing_blocks_estimates_until_fresh_trustworthy_model_co
         association_id, cycle_id,
         await model_snapshot(factory, "100", "70", sampled=invalid_at, omit_models=invalid_sample == "missing_models"),
     )
-    assert invalid.confirmed_used_usd == Decimal("160")
+    assert invalid.confirmed_used_usd == Decimal("190")
     async with factory() as session:
         segment = await session.get(DeviceUsageSegment, first.segment_id)
         assert segment.baseline_fable_usd is not None and segment.latest_fable_usd is not None
@@ -279,11 +283,11 @@ async def test_invalid_billing_blocks_estimates_until_fresh_trustworthy_model_co
         association_id, cycle_id,
         await model_snapshot(factory, "130", "70", sampled=NOW + timedelta(minutes=3)),
     )
-    assert recovered.confirmed_used_usd == Decimal("200")
+    assert recovered.confirmed_used_usd == Decimal("235")
     assert recovered.quality == "NEEDS_REVIEW"
     async with factory() as session:
         assert (await session.get(DeviceUsageSegment, first.segment_id)).billing_valid is True
-    assert (await account.get_account_usage(1)).estimated_total_usd == Decimal("2000")
+    assert (await account.get_account_usage(1)).estimated_total_usd == Decimal("2350")
 
 
 @pytest.mark.parametrize("older_fable", ["0", "100"])
@@ -303,7 +307,7 @@ async def test_older_model_counters_cannot_replace_newer_weighted_spend(lifecycl
     )
 
     assert replayed == current
-    assert replayed.confirmed_used_usd == Decimal("160")
+    assert replayed.confirmed_used_usd == Decimal("190")
     assert replayed.quality == "VERIFIED"
     async with factory() as session:
         segment = await session.get(DeviceUsageSegment, current.segment_id)
@@ -322,7 +326,7 @@ async def test_first_incomplete_sample_blocks_estimate_from_other_users_valid_sp
     assert pending.confirmed_used_usd is None and pending.quality == "UNKNOWN"
     moment = NOW + timedelta(hours=1)
     account, _ = account_service(factory, source_usage(percent="10", sampled_at=moment), clock=lambda: moment)
-    assert (await account.get_account_usage(1)).estimated_total_usd == Decimal("1400")
+    assert (await account.get_account_usage(1)).estimated_total_usd == Decimal("1600")
 
     invalid = await ledger.apply(
         second_association, cycle_id,
@@ -347,14 +351,14 @@ async def test_sample_older_than_latest_billing_failure_cannot_restore_valid_bil
         association_id, cycle_id,
         await model_snapshot(factory, "150", "70", sampled=NOW + timedelta(minutes=3), omit_models=True),
     )
-    assert invalid.confirmed_used_usd == Decimal("160")
+    assert invalid.confirmed_used_usd == Decimal("190")
 
     late = await ledger.apply(
         association_id, cycle_id,
         await model_snapshot(factory, "120", "65", sampled=NOW + timedelta(minutes=2)),
     )
 
-    assert late.confirmed_used_usd == Decimal("160")
+    assert late.confirmed_used_usd == Decimal("190")
     assert late.quality == "NEEDS_REVIEW"
     async with factory() as session:
         assert (await session.get(DeviceUsageSegment, first.segment_id)).billing_valid is False
@@ -364,7 +368,7 @@ async def test_sample_older_than_latest_billing_failure_cannot_restore_valid_bil
         await model_snapshot(factory, "150", "70", sampled=NOW + timedelta(minutes=4)),
     )
 
-    assert recovered.confirmed_used_usd == Decimal("220")
+    assert recovered.confirmed_used_usd == Decimal("255")
     assert recovered.quality == "NEEDS_REVIEW"
     async with factory() as session:
         assert (await session.get(DeviceUsageSegment, first.segment_id)).billing_valid is True
@@ -397,7 +401,7 @@ async def test_final_revoked_device_sample_retries_missing_models_before_complet
     assert (await job_row(factory, job_id)).attempt_count == 2
     charged = await ledger_rows(factory)
     assert len(charged) == 1
-    assert charged[0].confirmed_used_usd == Decimal("160")
+    assert charged[0].confirmed_used_usd == Decimal("190")
     assert charged[0].quality == "VERIFIED"
     gateway.device_usage.assert_awaited_with(44500, 178, range="all")
     assert gateway.device_usage.await_count == 2
@@ -413,7 +417,7 @@ async def test_retained_ledger_high_water_mark_cannot_inflate_capacity_estimate(
     first = await ledger.apply(association_id, cycle_id, await model_snapshot(factory, "100", "60"))
     async with factory.begin() as session:
         retained = await session.get(DeviceCycleLedger, first.ledger_id)
-        retained.confirmed_used_usd = Decimal("200")
+        retained.confirmed_used_usd = Decimal("250")
         retained.quality = "NEEDS_REVIEW"
 
     below_retained = await ledger.apply(
@@ -421,11 +425,11 @@ async def test_retained_ledger_high_water_mark_cannot_inflate_capacity_estimate(
         await model_snapshot(factory, "110", "60", sampled=NOW + timedelta(minutes=2)),
     )
 
-    assert below_retained.confirmed_used_usd == Decimal("200")
+    assert below_retained.confirmed_used_usd == Decimal("250")
     assert below_retained.quality == "NEEDS_REVIEW"
     async with factory() as session:
         segment = await session.get(DeviceUsageSegment, first.segment_id)
-        assert segment.confirmed_used_usd == Decimal("170")
+        assert segment.confirmed_used_usd == Decimal("200")
         assert segment.billing_valid is True
         assert segment.baseline_fable_usd is not None and segment.latest_fable_usd is not None
     moment = NOW + timedelta(hours=1)
@@ -438,6 +442,6 @@ async def test_retained_ledger_high_water_mark_cannot_inflate_capacity_estimate(
         await model_snapshot(factory, "160", "60", sampled=NOW + timedelta(minutes=3)),
     )
 
-    assert recovered.confirmed_used_usd == Decimal("220")
+    assert recovered.confirmed_used_usd == Decimal("250")
     assert recovered.quality == "NEEDS_REVIEW"
-    assert (await account.get_account_usage(1)).estimated_total_usd == Decimal("2200")
+    assert (await account.get_account_usage(1)).estimated_total_usd == Decimal("2500")

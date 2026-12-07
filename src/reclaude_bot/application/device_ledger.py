@@ -9,7 +9,7 @@ from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from reclaude_bot.application.audit import audit, utcnow
-from reclaude_bot.domain.billing import FABLE_SURCHARGE_MULTIPLIER, fable_total_usd
+from reclaude_bot.domain.billing import fable_total_usd
 from reclaude_bot.domain.errors import EligibilityError
 from reclaude_bot.domain.quota import ensure_utc
 from reclaude_bot.infrastructure.db.models import (
@@ -870,7 +870,7 @@ class DeviceLedgerService:
             return True
 
         fable_delta = fable - self._stored_money(segment.baseline_fable_usd)
-        candidate = (imported + total - baseline + fable_delta * FABLE_SURCHARGE_MULTIPLIER).quantize(Decimal("0.0000000001"))
+        candidate = imported + total - baseline + fable_delta
         if fable_delta < 0 or candidate >= _MONEY_LIMIT:
             self._invalidate_billing(segment, sampled_at)
             return True

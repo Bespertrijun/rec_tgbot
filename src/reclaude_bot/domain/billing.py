@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
 
-FABLE_SURCHARGE_MULTIPLIER = Decimal("1.5")
-
 _ZERO = Decimal("0.0000000000")
 _MONEY_LIMIT = Decimal("100000000")
 _MONEY_QUANTUM = Decimal("0.0000000001")
@@ -25,7 +23,7 @@ def _money(value: object) -> Decimal:
 
 
 def fable_total_usd(total_usd: Decimal, models: object) -> Decimal:
-    """Return the raw Fable API subtotal used for subscription billing.
+    """Return the Fable API amount to add for subscription billing at twice its API rate.
 
     Require complete, reconciled model totals: missing detail must not be treated
     as zero Fable usage. Percentages and floating-point time series are not used.
